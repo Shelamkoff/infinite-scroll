@@ -53,6 +53,7 @@ class FakeIntersectionObserver {
     this.observed = []
     this.unobserved = []
     this.disconnectCalls = 0
+    this.records = []
     FakeIntersectionObserver.instances.push(this)
   }
 
@@ -69,7 +70,21 @@ class FakeIntersectionObserver {
   }
 
   intersect(value = true) {
-    this.callback([{ isIntersecting: value }])
+    this.queueIntersection(value)
+    this.deliver()
+  }
+
+  queueIntersection(value) {
+    this.records.push({ isIntersecting: value })
+  }
+
+  takeRecords() {
+    return this.records.splice(0)
+  }
+
+  deliver() {
+    const records = this.takeRecords()
+    if (records.length) this.callback(records)
   }
 }
 
@@ -195,6 +210,24 @@ test('pauses and resumes observation without invoking while paused', async () =>
   assert.equal(calls, 1)
 })
 
+test('resuming waits for a new intersection instead of consuming a queued old one', async () => {
+  let calls = 0
+  const { controller, observer } = setup(() => { calls += 1 })
+
+  observer.queueIntersection(true)
+  controller.setLoading(true)
+  controller.setLoading(false)
+  observer.deliver()
+  observer.intersect(false)
+  await flush()
+  assert.equal(calls, 0)
+
+  observer.intersect(true)
+  await flush()
+  assert.equal(calls, 1)
+  controller.destroy()
+})
+
 test('does not reconnect after destroy during an in-flight callback', async () => {
   let resolveCallback
   const pending = new Promise(resolve => {
@@ -234,6 +267,26 @@ test('routes callback failures to onError and remains usable', async () => {
   assert.deepEqual(errors, [expected, expected])
 })
 
+test('reports a rejected load without onError and allows another load', async t => {
+  const expected = new Error('network')
+  const logged = t.mock.method(console, 'error', () => {})
+  let attempts = 0
+  const { controller, observer } = setup(async () => {
+    attempts += 1
+    if (attempts === 1) throw expected
+  })
+
+  observer.intersect()
+  await flush()
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments), [
+    ['InfiniteScroll callback failed', expected],
+  ])
+  observer.intersect()
+  await flush()
+  assert.equal(attempts, 2)
+  controller.destroy()
+})
+
 test('positions the sentinel and rejects invalid public input', () => {
   const { controller, sentinel } = setup()
   controller.updateSentinelPosition(320.5)
@@ -250,6 +303,8 @@ test('positions the sentinel and rejects invalid public input', () => {
 test('validates constructor arguments and environment support', () => {
   assert.throws(() => new InfiniteScroll({}, () => {}), TypeError)
   assert.throws(() => new InfiniteScroll(new FakeElement(), null), TypeError)
+  assert.throws(() => setup(() => {}, null), TypeError)
+  assert.throws(() => setup(() => {}, []), TypeError)
   assert.throws(() => setup(() => {}, { threshold: -1 }), RangeError)
   assert.throws(() => setup(() => {}, { threshold: Infinity }), RangeError)
   assert.throws(() => setup(() => {}, { sentinel: ' ' }), TypeError)

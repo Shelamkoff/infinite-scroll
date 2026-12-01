@@ -356,6 +356,53 @@ for (const name of names) {
       })
     })
 
+    test('observes an HTMLElement adopted between sibling frames in its destination viewport', async () => {
+      await check(async page => {
+        await page.evaluate(async () => {
+          async function makeFrame() {
+            const frame = document.createElement('iframe')
+            frame.style.cssText = 'width:400px;height:240px;border:0'
+            const loaded = new Promise(resolve => { frame.onload = resolve })
+            frame.src = 'about:blank'
+            document.body.appendChild(frame)
+            await loaded
+            return frame
+          }
+          const [source, destination] = await Promise.all([makeFrame(), makeFrame()])
+          const feed = source.contentDocument.createElement('section')
+          destination.contentDocument.body.appendChild(feed)
+          addItem(feed, 1400)
+          globalThis.frameWindow = destination.contentWindow
+          globalThis.loads = 0
+          globalThis.controller = new InfiniteScroll(feed, () => { loads += 1; return false }, { threshold: 0 })
+          globalThis.sentinelDocumentMatches = feed.lastElementChild.ownerDocument === destination.contentDocument
+        })
+        await page.evaluate(() => nextFrames())
+        assert.equal(await page.evaluate(() => loads), 0)
+        assert.equal(await page.evaluate(() => sentinelDocumentMatches), true)
+        await page.evaluate(() => frameWindow.scrollTo(0, frameWindow.document.body.scrollHeight))
+        await page.waitForFunction(() => loads === 1)
+        await page.evaluate(() => controller.destroy())
+      })
+    })
+
+    test('rejects an SVG container without inserting a sentinel', async () => {
+      await check(async page => {
+        const result = await page.evaluate(() => {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+          document.body.appendChild(svg)
+          let rejected = false
+          try {
+            new InfiniteScroll(svg, () => false).destroy()
+          } catch (error) {
+            rejected = error instanceof TypeError
+          }
+          return { rejected, children: svg.childElementCount }
+        })
+        assert.deepEqual(result, { rejected: true, children: 0 })
+      })
+    })
+
     test('absolute-positioned sentinels follow updated layout heights', async () => {
       await check(async page => {
         await page.evaluate(() => {

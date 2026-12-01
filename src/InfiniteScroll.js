@@ -1,3 +1,17 @@
+// Adoption changes ownerDocument without changing the original prototype.
+// An HTMLElement-specific native accessor recognizes nodes across realms.
+function hasHTMLElementBrand(value, view) {
+  const prototype = view.HTMLElement?.prototype ?? globalThis.HTMLElement?.prototype
+  const getTitle = prototype && Object.getOwnPropertyDescriptor(prototype, 'title')?.get
+  if (!getTitle) return false
+  try {
+    Reflect.apply(getTitle, value, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Infinite-scroll controller backed by IntersectionObserver.
  *
@@ -5,13 +19,13 @@
  * the callback when that sentinel approaches the viewport.
  */
 export class InfiniteScroll {
-  /** @type {HTMLElement} */
+  /** @type {HTMLElement | null} */
   #container
 
-  /** @type {HTMLElement} */
+  /** @type {HTMLElement | null} */
   #sentinel
 
-  /** @type {IntersectionObserver} */
+  /** @type {IntersectionObserver | null} */
   #observer
 
   /** @type {boolean} */
@@ -26,7 +40,7 @@ export class InfiniteScroll {
   /** @type {boolean} */
   #destroyed = false
 
-  /** @type {() => boolean | void | Promise<boolean | void>} */
+  /** @type {(() => boolean | void | Promise<boolean | void>) | null} */
   #callback
 
   /** @type {((error: unknown) => void) | undefined} */
@@ -46,7 +60,7 @@ export class InfiniteScroll {
     const view = ownerDocument?.defaultView ?? globalThis
     const isOwnerElement = typeof view.HTMLElement === 'function' && container instanceof view.HTMLElement
     const isGlobalElement = typeof globalThis.HTMLElement === 'function' && container instanceof globalThis.HTMLElement
-    if (!isOwnerElement && !isGlobalElement) {
+    if (!isOwnerElement && !isGlobalElement && !hasHTMLElementBrand(container, view)) {
       throw new TypeError('InfiniteScroll container must be an HTMLElement')
     }
     if (typeof callback !== 'function') {
@@ -146,11 +160,18 @@ export class InfiniteScroll {
     this.#resumePending = false
     this.#observer.disconnect()
     this.#sentinel.remove()
+    this.#observer = null
+    this.#sentinel = null
+    this.#container = null
+    this.#callback = null
+    this.#onError = undefined
   }
 
   async #trigger() {
     if (this.#destroyed || this.#paused || this.#inFlight) return
     this.#inFlight = true
+    // An in-flight callback owns its error notification even after destroy().
+    const onError = this.#onError
 
     try {
       const shouldContinue = await this.#callback()
@@ -158,9 +179,9 @@ export class InfiniteScroll {
         this.#paused = true
       }
     } catch (error) {
-      if (this.#onError) {
+      if (onError) {
         try {
-          Promise.resolve(this.#onError(error)).catch(handlerError => {
+          Promise.resolve(Reflect.apply(onError, this, [error])).catch(handlerError => {
             console.error('InfiniteScroll onError failed', handlerError)
           })
         } catch (handlerError) {
@@ -184,6 +205,8 @@ export class InfiniteScroll {
 
   #refreshObserver() {
     this.#observer.unobserve(this.#sentinel)
+    // Unobserving does not remove entries queued before the pause.
+    this.#observer.takeRecords?.()
     this.#observer.observe(this.#sentinel)
   }
 
