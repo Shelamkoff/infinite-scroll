@@ -12,6 +12,15 @@ function hasHTMLElementBrand(value, view) {
   }
 }
 
+/** @param {string} message @param {unknown} error */
+function reportError(message, error) {
+  try {
+    console.error(message, error)
+  } catch {
+    // A host logger must not reject the observer task.
+  }
+}
+
 /**
  * Infinite-scroll controller backed by IntersectionObserver.
  *
@@ -182,13 +191,13 @@ export class InfiniteScroll {
       if (onError) {
         try {
           Promise.resolve(Reflect.apply(onError, this, [error])).catch(handlerError => {
-            console.error('InfiniteScroll onError failed', handlerError)
+            reportError('InfiniteScroll onError failed', handlerError)
           })
         } catch (handlerError) {
-          console.error('InfiniteScroll onError failed', handlerError)
+          reportError('InfiniteScroll onError failed', handlerError)
         }
       } else {
-        console.error('InfiniteScroll callback failed', error)
+        reportError('InfiniteScroll callback failed', error)
       }
     } finally {
       this.#inFlight = false

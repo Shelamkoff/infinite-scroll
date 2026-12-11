@@ -528,3 +528,33 @@ test('accepts a container created globally and adopted into another document', (
   controller.destroy()
   assert.equal(container.children.length, 0)
 })
+
+test('a failing console reporter does not turn a rejected onError into an unhandled rejection', async t => {
+  const loadError = new Error('load failed')
+  const handlerError = new Error('error callback failed')
+  const logger = t.mock.method(console, 'error', () => {
+    throw new Error('error logger failed')
+  })
+  let calls = 0
+  const { controller, observer } = setup(() => {
+    calls += 1
+    if (calls === 1) throw loadError
+  }, {
+    async onError(error) {
+      assert.equal(error, loadError)
+      throw handlerError
+    },
+  })
+
+  try {
+    observer.intersect()
+    await flush()
+    assert.equal(logger.mock.callCount(), 1)
+    assert.equal(logger.mock.calls[0].arguments[1], handlerError)
+    observer.intersect()
+    await flush()
+    assert.equal(calls, 2)
+  } finally {
+    controller.destroy()
+  }
+})
