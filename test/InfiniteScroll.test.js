@@ -431,9 +431,12 @@ test('does not let a pending error notification block later loads', async () => 
   controller.destroy()
 })
 
-for (const phase of ['constructor', 'observe']) {
+for (const phase of ['constructor', 'observe', 'observe and disconnect']) {
   test(`rolls back DOM and observation when observer ${phase} fails`, t => {
     const expected = new Error(`observer ${phase} failed`)
+    const failsDisconnect = phase === 'observe and disconnect'
+    const cleanupError = new Error('observer cleanup failed')
+    const logger = failsDisconnect ? t.mock.method(console, 'error', () => {}) : undefined
     const originalObserver = globalThis.IntersectionObserver
     t.after(() => { globalThis.IntersectionObserver = originalObserver })
     FakeIntersectionObserver.instances = []
@@ -447,6 +450,11 @@ for (const phase of ['constructor', 'observe']) {
         super.observe(element)
         throw expected
       }
+
+      disconnect() {
+        super.disconnect()
+        if (failsDisconnect) throw cleanupError
+      }
     }
     const container = new FakeElement()
     const existingItem = new FakeElement()
@@ -454,11 +462,40 @@ for (const phase of ['constructor', 'observe']) {
 
     assert.throws(() => new InfiniteScroll(container, () => {}), error => error === expected)
     assert.deepEqual(container.children, [existingItem])
-    if (phase === 'observe') {
+    if (phase !== 'constructor') {
       assert.equal(FakeIntersectionObserver.instances[0].disconnectCalls, 1)
+    }
+    if (logger) {
+      assert.equal(logger.mock.callCount(), 1)
+      assert.equal(logger.mock.calls[0].arguments[1], cleanupError)
     }
   })
 }
+
+test('destroy removes the sentinel when a supported observer polyfill fails to disconnect', t => {
+  const disconnectError = new Error('observer disconnect failed')
+  const originalObserver = globalThis.IntersectionObserver
+  t.after(() => { globalThis.IntersectionObserver = originalObserver })
+  globalThis.IntersectionObserver = class extends FakeIntersectionObserver {
+    disconnect() {
+      super.disconnect()
+      throw disconnectError
+    }
+  }
+
+  let callbacks = 0
+  const { controller, container, observer, sentinel } = setup(() => { callbacks++ })
+  const existingItem = new FakeElement()
+  container.appendChild(existingItem)
+
+  assert.ok(container.children.includes(sentinel))
+  assert.throws(() => controller.destroy(), error => error === disconnectError)
+  assert.deepEqual(container.children, [existingItem])
+  assert.doesNotThrow(() => controller.destroy())
+  assert.equal(observer.disconnectCalls, 1)
+  observer.intersect()
+  assert.equal(callbacks, 0)
+})
 
 test('uses the container document and browser realm', () => {
   class OtherElement {

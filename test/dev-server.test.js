@@ -75,10 +75,27 @@ test('demo server rejects invalid URL targets without terminating', { timeout: 1
 
 test('demo server rejects symbolic links outside its project root', { timeout: 10_000 }, async t => {
   const { fixture, root, request } = await startServer(t)
-  await symlink(join(fixture, 'outside.txt'), join(root, 'outside.txt'))
-  await symlink(join(fixture, 'outside.txt'), join(root, 'empty/index.html'))
-  await symlink(join(root, 'demo.html'), join(root, 'inside.html'))
-  assert.equal((await request('/outside.txt')).status, 404)
-  assert.equal((await request('/empty/')).status, 404)
-  assert.deepEqual(await request('/inside.html'), { status: 200, body: '<h1>Demo</h1>' })
+  let file = '/outside.txt'
+  let index = '/empty/'
+  let inside = '/inside.html'
+  try {
+    await symlink(join(fixture, 'outside.txt'), join(root, 'outside.txt'))
+    await symlink(join(fixture, 'outside.txt'), join(root, 'empty/index.html'))
+    await symlink(join(root, 'demo.html'), join(root, 'inside.html'))
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+    // Directory junctions exercise both external and internal targets on Windows.
+    const external = join(fixture, 'external')
+    await mkdir(external)
+    await copyFile(join(fixture, 'outside.txt'), join(external, 'index.html'))
+    await copyFile(join(root, 'demo.html'), join(root, 'docs/demo.html'))
+    await symlink(external, join(root, 'outside'), 'junction')
+    await symlink(join(root, 'docs'), join(root, 'inside'), 'junction')
+    file = '/outside/index.html'
+    index = '/outside/'
+    inside = '/inside/demo.html'
+  }
+  assert.equal((await request(file)).status, 404)
+  assert.equal((await request(index)).status, 404)
+  assert.deepEqual(await request(inside), { status: 200, body: '<h1>Demo</h1>' })
 })

@@ -121,7 +121,11 @@ export class InfiniteScroll {
       container.appendChild(this.#sentinel)
       this.#observer.observe(this.#sentinel)
     } catch (error) {
-      this.destroy()
+      try {
+        this.destroy()
+      } catch (cleanupError) {
+        reportError('InfiniteScroll rollback failed', cleanupError)
+      }
       throw error
     }
   }
@@ -167,13 +171,18 @@ export class InfiniteScroll {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#resumePending = false
-    this.#observer.disconnect()
-    this.#sentinel.remove()
+    const observer = this.#observer
+    const sentinel = this.#sentinel
     this.#observer = null
     this.#sentinel = null
     this.#container = null
     this.#callback = null
     this.#onError = undefined
+    try {
+      observer.disconnect()
+    } finally {
+      sentinel.remove()
+    }
   }
 
   async #trigger() {
