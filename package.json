@@ -59,6 +59,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "devDependencies": {
+    "jsdom": "26.1.0",
     "playwright": "1.65.0",
     "typescript": "7.0.2"
   }

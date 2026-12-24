@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { InfiniteScroll } from '../src/InfiniteScroll.js'
+import { InfiniteScroll } from '../src/index.js'
 
 class FakeElement {
   constructor() {
@@ -594,4 +594,29 @@ test('a failing console reporter does not turn a rejected onError into an unhand
   } finally {
     controller.destroy()
   }
+})
+
+test('moving an in-flight sentinel preserves its pending load and the last valid fractional position', async () => {
+  let complete
+  let calls = 0
+  const { observer, controller, sentinel } = setup(() => {
+    calls++
+    return new Promise(resolve => { complete = resolve })
+  })
+  observer.intersect()
+  await flush()
+  controller.updateSentinelPosition(123.5)
+  assert.throws(() => controller.updateSentinelPosition(NaN), RangeError)
+  assert.equal(sentinel.style.top, '123.5px')
+  observer.intersect()
+  await flush()
+  assert.equal(calls, 1)
+  complete(false)
+  await flush()
+  controller.updateSentinelPosition(0)
+  assert.equal(sentinel.style.top, '0px')
+  observer.intersect()
+  await flush()
+  assert.equal(calls, 1)
+  controller.destroy()
 })
