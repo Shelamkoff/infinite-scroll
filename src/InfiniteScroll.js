@@ -15,7 +15,8 @@ function hasHTMLElementBrand(value, view) {
 /** @param {string} message @param {unknown} error */
 function reportError(message, error) {
   try {
-    console.error(message, error)
+    const result = console.error(message, error)
+    if (result !== undefined) void Promise.resolve(result).catch(() => {})
   } catch {
     // A host logger must not reject the observer task.
   }

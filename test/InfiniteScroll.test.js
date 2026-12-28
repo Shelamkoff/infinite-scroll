@@ -700,3 +700,20 @@ test('a failed sentinel move after a load can be retried by resuming', async t =
   assert.deepEqual(observer.observed, [sentinel, sentinel])
   controller.destroy()
 })
+
+test('a rejected asynchronous console report does not escape or block later loads', async t => {
+  const logger = t.mock.method(console, 'error', async () => { throw new Error('offline') })
+  let calls = 0
+  const { controller, observer } = setup(async () => {
+    if (++calls === 1) throw new Error('load failed')
+  })
+  t.after(() => controller.destroy())
+
+  observer.intersect()
+  await flush()
+  observer.intersect()
+  await flush()
+
+  assert.equal(logger.mock.callCount(), 1)
+  assert.equal(calls, 2)
+})
