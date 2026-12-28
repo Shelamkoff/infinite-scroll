@@ -620,3 +620,34 @@ test('moving an in-flight sentinel preserves its pending load and the last valid
   assert.equal(calls, 1)
   controller.destroy()
 })
+
+test('a failed observe during resume can be retried without another pause', () => {
+  const { controller, observer, sentinel } = setup()
+  const original = observer.observe
+  const cause = new Error('observe failed')
+  controller.setLoading(true)
+  observer.observe = () => { throw cause }
+  assert.throws(() => controller.setLoading(false), error => error === cause)
+  observer.observe = original
+  controller.setLoading(false)
+  assert.deepEqual(observer.observed, [sentinel, sentinel])
+  controller.destroy()
+})
+
+test('a deferred observer failure is reported once and leaves resume retryable', async t => {
+  const { controller, observer, sentinel } = setup()
+  const original = observer.observe
+  const cause = new Error('observe failed')
+  const errors = []
+  t.mock.method(console, 'error', (message, error) => errors.push(error))
+  observer.intersect()
+  controller.setLoading(true)
+  controller.setLoading(false)
+  observer.observe = () => { throw cause }
+  await flush()
+  assert.deepEqual(errors, [cause])
+  observer.observe = original
+  controller.setLoading(false)
+  assert.deepEqual(observer.observed, [sentinel, sentinel])
+  controller.destroy()
+})

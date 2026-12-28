@@ -112,7 +112,9 @@ export class InfiniteScroll {
     this.#observer = new Observer(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) {
-          void this.#trigger()
+          void this.#trigger().catch(error => {
+            reportError('InfiniteScroll observer update failed', error)
+          })
         }
       },
       { rootMargin: `0px 0px ${threshold}px 0px` },
@@ -222,10 +224,16 @@ export class InfiniteScroll {
   }
 
   #refreshObserver() {
-    this.#observer.unobserve(this.#sentinel)
-    // Unobserving does not remove entries queued before the pause.
-    this.#observer.takeRecords?.()
-    this.#observer.observe(this.#sentinel)
+    try {
+      this.#observer.unobserve(this.#sentinel)
+      // Unobserving does not remove entries queued before the pause.
+      this.#observer.takeRecords?.()
+      this.#observer.observe(this.#sentinel)
+    } catch (error) {
+      // A polyfill can throw after unobserving. Keep the resume retryable.
+      this.#paused = true
+      throw error
+    }
   }
 
   #assertActive() {
