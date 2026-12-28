@@ -226,7 +226,15 @@ export class InfiniteScroll {
 
   #restoreSentinel() {
     try {
-      if (this.#container.lastChild !== this.#sentinel) this.#container.appendChild(this.#sentinel)
+      const container = this.#container
+      const sentinel = this.#sentinel
+      if (container.lastChild === sentinel || this.#destroyed) return
+      try {
+        container.appendChild(sentinel)
+      } finally {
+        // The host can finish appending after a synchronous destroy().
+        if (this.#destroyed && sentinel.parentNode) sentinel.remove()
+      }
     } catch (error) {
       // Permit setLoading(false) to retry a failed DOM move.
       this.#paused = true
@@ -236,12 +244,20 @@ export class InfiniteScroll {
 
   #refreshObserver() {
     try {
-      this.#observer.unobserve(this.#sentinel)
+      const observer = this.#observer
+      observer.unobserve(this.#sentinel)
+      if (this.#destroyed) return
       // Unobserving does not remove entries queued before the pause.
-      this.#observer.takeRecords?.()
+      observer.takeRecords?.()
+      if (this.#destroyed) return
       // A render while paused may have replaced all the container children.
       this.#restoreSentinel()
-      if (!this.#destroyed) this.#observer.observe(this.#sentinel)
+      if (this.#destroyed || this.#paused) return
+      try {
+        observer.observe(this.#sentinel)
+      } finally {
+        if (this.#destroyed) observer.disconnect()
+      }
     } catch (error) {
       // A polyfill can throw after unobserving. Keep the resume retryable.
       this.#paused = true

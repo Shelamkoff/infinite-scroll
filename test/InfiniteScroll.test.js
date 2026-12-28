@@ -717,3 +717,32 @@ test('a rejected asynchronous console report does not escape or block later load
   assert.equal(logger.mock.callCount(), 1)
   assert.equal(calls, 2)
 })
+
+test('destroy during sentinel restoration cannot leave a node in the feed', () => {
+  const { controller, container, sentinel } = setup()
+  controller.setLoading(true)
+  sentinel.remove()
+  const append = container.appendChild.bind(container)
+  container.appendChild = node => {
+    controller.destroy()
+    return append(node)
+  }
+  controller.setLoading(false)
+  assert.equal(sentinel.parentNode, null)
+})
+
+test('destroy during a polyfill refresh releases even a late observation', () => {
+  for (const stage of ['unobserve', 'takeRecords', 'observe']) {
+    const { controller, observer, sentinel } = setup()
+    let observed = sentinel
+    observer.disconnect = () => { observed = null }
+    observer[stage] = node => {
+      controller.destroy()
+      if (stage === 'observe') observed = node
+    }
+    controller.setLoading(true)
+    controller.setLoading(false)
+    assert.equal(observed, null, stage)
+    assert.equal(sentinel.parentNode, null)
+  }
+})
