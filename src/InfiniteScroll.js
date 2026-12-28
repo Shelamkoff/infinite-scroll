@@ -213,6 +213,15 @@ export class InfiniteScroll {
         reportError('InfiniteScroll callback failed', error)
       }
     } finally {
+      // Delivery is a separate task. Ignore intersections recorded while
+      // busy even when the load settles before the observer callback.
+      if (!this.#destroyed && !this.#paused && !this.#resumePending) {
+        try {
+          this.#observer.takeRecords?.()
+        } catch (error) {
+          reportError('InfiniteScroll observer update failed', error)
+        }
+      }
       this.#inFlight = false
       const shouldResume = this.#resumePending
       this.#resumePending = false

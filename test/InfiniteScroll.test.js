@@ -746,3 +746,25 @@ test('destroy during a polyfill refresh releases even a late observation', () =>
     assert.equal(sentinel.parentNode, null)
   }
 })
+
+test('intersections queued during a load cannot start another load on late delivery', async () => {
+  let finish
+  let calls = 0
+  const { observer, controller } = setup(() => {
+    calls++
+    if (calls === 1) return new Promise(resolve => { finish = resolve })
+  })
+
+  observer.intersect()
+  observer.queueIntersection(false)
+  observer.queueIntersection(true)
+  finish()
+  await flush()
+  observer.deliver()
+  assert.equal(calls, 1)
+  observer.intersect(false)
+  observer.intersect()
+  assert.equal(calls, 2)
+  await flush()
+  controller.destroy()
+})
