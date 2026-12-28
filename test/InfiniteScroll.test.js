@@ -871,3 +871,21 @@ test('late delivery of an intersection queued while restoring the sentinel canno
   await flush()
   assert.equal(loads, 2)
 })
+
+test('destroy during the initial synchronous intersection releases a late registration', async () => {
+  const targets = new Set()
+  class ImmediateObserver extends FakeIntersectionObserver {
+    observe(node) {
+      this.intersect()
+      targets.add(node)
+    }
+    disconnect() { targets.clear() }
+  }
+  const container = new FakeElement()
+  container.ownerDocument = { ...document, defaultView: { IntersectionObserver: ImmediateObserver } }
+  new InfiniteScroll(container, function () { this.destroy() })
+
+  await flush()
+  assert.equal(container.children.length, 0)
+  assert.equal(targets.size, 0)
+})

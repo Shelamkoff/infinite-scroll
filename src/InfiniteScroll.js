@@ -131,7 +131,7 @@ export class InfiniteScroll {
     )
     try {
       container.appendChild(this.#sentinel)
-      this.#observer.observe(this.#sentinel)
+      this.#observe(this.#observer)
     } catch (error) {
       try {
         this.destroy()
@@ -268,6 +268,16 @@ export class InfiniteScroll {
     }
   }
 
+  /** @param {IntersectionObserver} observer */
+  #observe(observer) {
+    try {
+      observer.observe(this.#sentinel)
+    } finally {
+      // A synchronous polyfill may finish registration after destroy().
+      if (this.#destroyed) observer.disconnect()
+    }
+  }
+
   #refreshObserver() {
     if (this.#refreshing) return
     this.#refreshing = true
@@ -282,11 +292,7 @@ export class InfiniteScroll {
       this.#restoreSentinel()
       if (this.#destroyed || this.#paused) return
       this.#refreshing = false
-      try {
-        observer.observe(this.#sentinel)
-      } finally {
-        if (this.#destroyed) observer.disconnect()
-      }
+      this.#observe(observer)
     } catch (error) {
       // A polyfill can throw after unobserving. Keep the resume retryable.
       this.#paused = true
