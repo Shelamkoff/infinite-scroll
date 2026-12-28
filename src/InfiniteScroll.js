@@ -111,7 +111,8 @@ export class InfiniteScroll {
 
     this.#observer = new Observer(
       entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
+        // Only one sentinel is observed. A queued exit supersedes an earlier entry.
+        if (entries[entries.length - 1]?.isIntersecting) {
           void this.#trigger().catch(error => {
             reportError('InfiniteScroll observer update failed', error)
           })

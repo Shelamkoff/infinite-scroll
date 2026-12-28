@@ -651,3 +651,19 @@ test('a deferred observer failure is reported once and leaves resume retryable',
   assert.deepEqual(observer.observed, [sentinel, sentinel])
   controller.destroy()
 })
+
+test('a queued entry followed by an exit in the same delivery does not start a stale load', async () => {
+  let calls = 0
+  const { controller, observer } = setup(() => { calls++ })
+  observer.queueIntersection(true)
+  observer.queueIntersection(false)
+  observer.deliver()
+  await flush()
+  assert.equal(calls, 0)
+  observer.queueIntersection(false)
+  observer.queueIntersection(true)
+  observer.deliver()
+  await flush()
+  assert.equal(calls, 1)
+  controller.destroy()
+})
