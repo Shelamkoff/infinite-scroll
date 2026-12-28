@@ -47,6 +47,8 @@ export class InfiniteScroll {
   /** @type {boolean} */
   #resumePending = false
 
+  #refreshing = false
+
   /** @type {boolean} */
   #destroyed = false
 
@@ -112,8 +114,14 @@ export class InfiniteScroll {
 
     this.#observer = new Observer(
       entries => {
-        // Only one sentinel is observed. A queued exit supersedes an earlier entry.
-        if (entries[entries.length - 1]?.isIntersecting) {
+        if (this.#refreshing) return
+        // Prefer observation time. For ties or untimed polyfill records,
+        // keep the last entry in delivery order.
+        let latest = entries[0]
+        for (let i = 1; i < entries.length; i++) {
+          if (!(entries[i].time < latest.time)) latest = entries[i]
+        }
+        if (latest?.isIntersecting) {
           void this.#trigger().catch(error => {
             reportError('InfiniteScroll observer update failed', error)
           })
@@ -252,6 +260,8 @@ export class InfiniteScroll {
   }
 
   #refreshObserver() {
+    if (this.#refreshing) return
+    this.#refreshing = true
     try {
       const observer = this.#observer
       observer.unobserve(this.#sentinel)
@@ -262,6 +272,7 @@ export class InfiniteScroll {
       // A render while paused may have replaced all the container children.
       this.#restoreSentinel()
       if (this.#destroyed || this.#paused) return
+      this.#refreshing = false
       try {
         observer.observe(this.#sentinel)
       } finally {
@@ -271,6 +282,8 @@ export class InfiniteScroll {
       // A polyfill can throw after unobserving. Keep the resume retryable.
       this.#paused = true
       throw error
+    } finally {
+      this.#refreshing = false
     }
   }
 

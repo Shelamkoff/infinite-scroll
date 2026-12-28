@@ -768,3 +768,35 @@ test('intersections queued during a load cannot start another load on late deliv
   await flush()
   controller.destroy()
 })
+
+test('the most recent timestamp wins in a batched delivery, with stable ties', async () => {
+  let calls = 0
+  const { observer, controller } = setup(() => { calls++ })
+  const entry = (time, isIntersecting) => ({ time, isIntersecting })
+  try {
+    observer.callback([entry(20, false), entry(10, true)])
+    await flush()
+    assert.equal(calls, 0)
+    observer.callback([entry(30, true), entry(25, false)])
+    await flush()
+    assert.equal(calls, 1)
+    observer.callback([entry(40, true), entry(40, false)])
+    await flush()
+    assert.equal(calls, 1)
+  } finally { controller.destroy() }
+})
+
+test('resume ignores paused records delivered during unobserve but accepts a fresh synchronous entry', async () => {
+  let calls = 0
+  const { observer, controller } = setup(() => { calls++ })
+  controller.setLoading(true)
+  observer.queueIntersection(true)
+  const counts = []
+  observer.unobserve = () => { observer.deliver(); counts.push(calls) }
+  observer.observe = () => { observer.intersect(); counts.push(calls) }
+  try {
+    controller.setLoading(false)
+    await flush()
+    assert.deepEqual(counts, [0, 1])
+  } finally { controller.destroy() }
+})
