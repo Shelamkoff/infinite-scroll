@@ -889,3 +889,24 @@ test('destroy during the initial synchronous intersection releases a late regist
   assert.equal(container.children.length, 0)
   assert.equal(targets.size, 0)
 })
+
+test('late disconnect failure cannot mask the initial observation error', t => {
+  const registration = new Error('registration failed')
+  const cleanup = new Error('late disconnect failed')
+  const logger = t.mock.method(console, 'error', () => {})
+  class FailingObserver extends FakeIntersectionObserver {
+    observe() {
+      this.intersect()
+      throw registration
+    }
+    disconnect() {
+      super.disconnect()
+      if (this.disconnectCalls > 1) throw cleanup
+    }
+  }
+  const container = new FakeElement()
+  container.ownerDocument = { ...document, defaultView: { IntersectionObserver: FailingObserver } }
+  assert.throws(() => new InfiniteScroll(container, function () { this.destroy() }), error => error === registration)
+  assert.equal(logger.mock.calls[0].arguments[1], cleanup)
+  assert.equal(container.children.length, 0)
+})

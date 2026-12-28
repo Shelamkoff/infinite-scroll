@@ -274,7 +274,13 @@ export class InfiniteScroll {
       observer.observe(this.#sentinel)
     } finally {
       // A synchronous polyfill may finish registration after destroy().
-      if (this.#destroyed) observer.disconnect()
+      if (this.#destroyed) {
+        try {
+          observer.disconnect()
+        } catch (error) {
+          reportError('InfiniteScroll rollback failed', error)
+        }
+      }
     }
   }
 
