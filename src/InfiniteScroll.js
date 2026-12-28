@@ -224,20 +224,20 @@ export class InfiniteScroll {
       // before a retry requested by onError can synchronously notify again.
       if (this.#resumePending) await Promise.resolve()
     } finally {
-      // Delivery is a separate task. Ignore intersections recorded while
-      // busy even when the load settles before the observer callback.
-      if (!this.#destroyed && !this.#paused && !this.#resumePending) {
-        try {
-          this.#observer.takeRecords?.()
-        } catch (error) {
-          reportError('InfiniteScroll observer update failed', error)
-        }
-      }
       // A polyfill can report an intersection synchronously when the
       // sentinel moves. Keep this load active until the move is complete.
       try {
         if (!this.#destroyed && (!this.#resumePending || this.#paused)) {
           this.#restoreSentinel()
+        }
+        // Drain last so records queued by the move itself cannot arrive
+        // after the load guard has been released.
+        if (!this.#destroyed && !this.#paused && !this.#resumePending) {
+          try {
+            this.#observer.takeRecords?.()
+          } catch (error) {
+            reportError('InfiniteScroll observer update failed', error)
+          }
         }
       } finally {
         this.#inFlight = false

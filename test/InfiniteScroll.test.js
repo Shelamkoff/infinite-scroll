@@ -848,3 +848,26 @@ test('synchronous retries cannot recursively reenter a polyfill during observe',
     assert.equal(reentered, false)
   } finally { controller.destroy() }
 })
+
+test('late delivery of an intersection queued while restoring the sentinel cannot load twice', async t => {
+  let loads = 0
+  const { container, controller, observer, sentinel } = setup(() => {
+    loads++
+    container.appendChild(new FakeElement())
+  })
+  t.after(() => controller.destroy())
+  const append = container.appendChild.bind(container)
+  container.appendChild = node => {
+    const child = append(node)
+    if (node === sentinel) observer.queueIntersection(true)
+    return child
+  }
+
+  observer.intersect()
+  await flush()
+  observer.deliver()
+  assert.equal(loads, 1)
+  observer.intersect()
+  await flush()
+  assert.equal(loads, 2)
+})
