@@ -800,3 +800,25 @@ test('resume ignores paused records delivered during unobserve but accepts a fre
     assert.deepEqual(counts, [0, 1])
   } finally { controller.destroy() }
 })
+
+test('a synchronous observer cannot start a second page during sentinel restoration', async () => {
+  let loads = 0
+  const { container, controller, observer, sentinel } = setup(() => {
+    loads++
+    if (loads === 1) container.appendChild(new FakeElement())
+  })
+  const append = container.appendChild.bind(container)
+  container.appendChild = node => {
+    if (node === sentinel) observer.intersect()
+    return append(node)
+  }
+  try {
+    observer.intersect()
+    await flush()
+    assert.equal(loads, 1)
+    assert.equal(container.lastChild, sentinel)
+    observer.intersect()
+    await flush()
+    assert.equal(loads, 2)
+  } finally { controller.destroy() }
+})

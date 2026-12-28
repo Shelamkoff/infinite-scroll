@@ -230,13 +230,19 @@ export class InfiniteScroll {
           reportError('InfiniteScroll observer update failed', error)
         }
       }
-      this.#inFlight = false
+      // A polyfill can report an intersection synchronously when the
+      // sentinel moves. Keep this load active until the move is complete.
+      try {
+        if (!this.#destroyed && (!this.#resumePending || this.#paused)) {
+          this.#restoreSentinel()
+        }
+      } finally {
+        this.#inFlight = false
+      }
       const shouldResume = this.#resumePending
       this.#resumePending = false
       if (shouldResume && !this.#destroyed && !this.#paused) {
         this.#refreshObserver()
-      } else if (!this.#destroyed) {
-        this.#restoreSentinel()
       }
     }
   }
