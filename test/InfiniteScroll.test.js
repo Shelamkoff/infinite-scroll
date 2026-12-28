@@ -822,3 +822,29 @@ test('a synchronous observer cannot start a second page during sentinel restorat
     assert.equal(loads, 2)
   } finally { controller.destroy() }
 })
+
+test('synchronous retries cannot recursively reenter a polyfill during observe', async () => {
+  let calls = 0
+  let observing = false
+  let reentered = false
+  const { controller, observer } = setup(() => {
+    if (++calls < 4) throw new Error('retry')
+  }, {
+    onError() {
+      controller.setLoading(true)
+      controller.setLoading(false)
+    },
+  })
+  observer.observe = () => {
+    if (observing) reentered = true
+    observing = true
+    try { observer.intersect() }
+    finally { observing = false }
+  }
+  try {
+    observer.intersect()
+    await flush()
+    assert.equal(calls, 4)
+    assert.equal(reentered, false)
+  } finally { controller.destroy() }
+})

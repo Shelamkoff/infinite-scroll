@@ -220,6 +220,9 @@ export class InfiniteScroll {
       } else {
         reportError('InfiniteScroll callback failed', error)
       }
+      // A synchronous throw skips the await above. Let observe() unwind
+      // before a retry requested by onError can synchronously notify again.
+      if (this.#resumePending) await Promise.resolve()
     } finally {
       // Delivery is a separate task. Ignore intersections recorded while
       // busy even when the load settles before the observer callback.
