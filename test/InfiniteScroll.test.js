@@ -667,3 +667,36 @@ test('a queued entry followed by an exit in the same delivery does not start a s
   assert.equal(calls, 1)
   controller.destroy()
 })
+
+test('resume restores a sentinel removed or displaced by a paused list render', () => {
+  for (const removed of [true, false]) {
+    const { controller, observer, container, sentinel } = setup()
+    controller.setLoading(true)
+    if (removed) sentinel.remove()
+    const content = new FakeElement()
+    container.appendChild(content)
+    controller.setLoading(false)
+    assert.deepEqual(container.children, [content, sentinel])
+    assert.equal(observer.observed.at(-1), sentinel)
+    controller.destroy()
+    assert.deepEqual(container.children, [content])
+  }
+})
+
+test('a failed sentinel move after a load can be retried by resuming', async t => {
+  const { controller, observer, container, sentinel } = setup()
+  const original = container.appendChild
+  const cause = new Error('render failed')
+  const errors = []
+  t.mock.method(console, 'error', (message, error) => errors.push(error))
+  observer.intersect()
+  sentinel.remove()
+  container.appendChild = () => { throw cause }
+  await flush()
+  assert.deepEqual(errors, [cause])
+  container.appendChild = original
+  controller.setLoading(false)
+  assert.equal(container.lastChild, sentinel)
+  assert.deepEqual(observer.observed, [sentinel, sentinel])
+  controller.destroy()
+})
