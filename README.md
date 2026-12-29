@@ -75,6 +75,11 @@ The observer uses the viewport as its root. An ancestor with `overflow` still
 clips intersections, so `threshold` does not add a preload margin inside a
 nested scroll container.
 
+The empty sentinel has a minimum width and height of one CSS pixel so it
+remains intersectable at the bottom of fractional-height layouts. This can
+extend the scrollable range by one pixel in a simple vertical feed; larger
+custom sentinel styles are not overridden.
+
 ### `setLoading(value)`
 
 Pauses loading when `true` and resumes it when `false`.

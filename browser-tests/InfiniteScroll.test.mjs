@@ -498,6 +498,124 @@ for (const name of names) {
       })
     })
 
+    for (const mode of ['normal', 'absolute']) {
+      test(`fractional ${mode} sentinel remains reachable at the true scroll bottom`, async () => {
+        await check(async page => {
+          const receipts = await page.evaluate(async mode => {
+            const reports = []
+            const settle = async () => { await nextFrames(); await nextFrames() }
+            for (const inFrame of [false, true]) for (const direction of ['ltr', 'rtl']) {
+              for (const height of [640.25, 640, 640.484375, 640.5, 640.75, 641.25]) {
+                const frame = inFrame ? document.createElement('iframe') : null
+                if (frame) { frame.style.cssText = 'width:600px;height:400px;border:0'; document.body.append(frame) }
+                const doc = frame?.contentDocument ?? document
+                const scroller = doc.createElement('div'), feed = doc.createElement('section')
+                scroller.style.cssText = 'width:320px;height:120px;overflow:auto;overflow-anchor:none'
+                feed.style.position = 'relative'
+                feed.dir = direction
+                scroller.append(feed)
+                doc.body.append(scroller)
+                const item = addItem(feed, height)
+                if (mode === 'absolute') {
+                  feed.style.height = `${height}px`
+                  item.style.position = 'absolute'
+                }
+                const original = item.getBoundingClientRect()
+                const previousExtent = scroller.scrollHeight
+                let calls = 0, visible = null
+                const threshold = direction === 'rtl' ? 200 : 0
+                const controller = new InfiniteScroll(feed, () => { calls++; return calls < 2 }, { threshold })
+                if (mode === 'absolute') controller.updateSentinelPosition(height)
+                const sentinel = feed.lastElementChild
+                const observer = new doc.defaultView.IntersectionObserver(entries => {
+                  visible = entries.at(-1).isIntersecting
+                }, { rootMargin: `0px 0px ${threshold}px 0px` })
+                observer.observe(sentinel)
+                try {
+                  await settle()
+                  const retained = item.getBoundingClientRect()
+                  const contentUnchanged = original.top === retained.top && original.left === retained.left
+                    && original.width === retained.width && original.height === retained.height
+                  const extentAdded = scroller.scrollHeight - previousExtent
+                  const start = calls
+                  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 4
+                  await settle()
+                  const beforeBottom = calls
+                  scroller.scrollTop = scroller.scrollHeight
+                  await settle()
+                  const box = sentinel.getBoundingClientRect(), feedBox = feed.getBoundingClientRect()
+                  const boundary = scroller.getBoundingClientRect().top + scroller.clientHeight
+                  const atBottom = calls
+                  const intersected = visible
+                  await settle()
+                  const afterStable = calls
+                  if (calls === 1) {
+                    controller.setLoading(true)
+                    controller.setLoading(false)
+                    await settle()
+                  }
+                  reports.push({ inFrame, direction, mode, height, start, beforeBottom, atBottom,
+                    afterStable, afterResume: calls, intersected, extentAdded, contentUnchanged,
+                    top: box.top - feedBox.top, gapToBoundary: box.top - boundary,
+                    width: box.width, heightActual: box.height,
+                    noHorizontalOverflow: scroller.scrollWidth === scroller.clientWidth,
+                    position: sentinel.style.top })
+                } finally {
+                  controller.destroy()
+                  observer.disconnect()
+                  scroller.remove()
+                  frame?.remove()
+                }
+              }
+            }
+            return reports
+          }, mode)
+          assert.equal(receipts.length, 24)
+          for (const result of receipts) {
+            assert.equal(result.start, 0, JSON.stringify(result))
+            assert.equal(result.beforeBottom, 0, JSON.stringify(result))
+            assert.equal(result.intersected, true, JSON.stringify(result))
+            assert.equal(result.atBottom, 1, JSON.stringify(result))
+            assert.equal(result.afterStable, 1, JSON.stringify(result))
+            assert.equal(result.afterResume, 2, JSON.stringify(result))
+            assert.ok(result.width >= 1 && result.heightActual >= 1, JSON.stringify(result))
+            assert.ok(result.extentAdded >= 0 && result.extentAdded <= 1, JSON.stringify(result))
+            assert.ok(result.contentUnchanged && result.noHorizontalOverflow, JSON.stringify(result))
+            assert.ok(Math.abs(result.top - result.height) < .02, JSON.stringify(result))
+            if (mode === 'absolute') assert.ok(Math.abs(parseFloat(result.position) - result.height) < .001, JSON.stringify(result))
+          }
+        })
+      })
+    }
+
+    test('the default sentinel extent does not override a larger custom CSS box', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const style = document.createElement('style')
+          style.textContent = '.custom-sentinel { width: 8px; height: 7px; }'
+          document.head.append(style)
+          const scroller = document.createElement('div'), feed = document.createElement('section')
+          scroller.style.cssText = 'width:320px;height:120px;overflow:auto'
+          scroller.append(feed)
+          document.body.append(scroller)
+          feed.style.cssText = 'position:relative;height:640.25px;direction:rtl'
+          let calls = 0
+          const controller = new InfiniteScroll(feed, () => { calls++; return false }, { threshold: 0, sentinel: 'custom-sentinel' })
+          controller.updateSentinelPosition(640.25)
+          try {
+            await nextFrames()
+            scroller.scrollTop = scroller.scrollHeight
+            await nextFrames()
+            await nextFrames()
+            const sentinel = feed.lastElementChild, box = sentinel.getBoundingClientRect()
+            return { width: box.width, height: box.height, calls, top: sentinel.style.top,
+              noHorizontalOverflow: scroller.scrollWidth === scroller.clientWidth }
+          } finally { controller.destroy(); scroller.remove(); style.remove() }
+        })
+        assert.deepEqual(result, { width: 8, height: 7, calls: 1, top: '640.25px', noHorizontalOverflow: true })
+      })
+    })
+
     test('loads at the visible boundary of a nested scroll container', async () => {
       await check(async page => {
         await page.evaluate(() => {

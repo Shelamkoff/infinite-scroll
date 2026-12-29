@@ -114,6 +114,8 @@ test('creates and observes a configured sentinel', () => {
 
   assert.equal(sentinel.className, 'feed-sentinel')
   assert.equal(sentinel.attributes.get('aria-hidden'), 'true')
+  assert.equal(sentinel.style.minWidth, '1px')
+  assert.equal(sentinel.style.minHeight, '1px')
   assert.equal(observer.options.rootMargin, '0px 0px 480px 0px')
   assert.deepEqual(observer.observed, [sentinel])
 })

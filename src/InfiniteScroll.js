@@ -123,6 +123,11 @@ export class InfiniteScroll {
     this.#sentinel = ownerDocument.createElement('div')
     this.#sentinel.className = sentinel.trim()
     this.#sentinel.setAttribute('aria-hidden', 'true')
+    // A zero-area marker can sit just beyond the rounded maximum scroll
+    // offset of a fractional-height feed. An absolute marker needs extent
+    // in both dimensions to contribute to the scrollable overflow.
+    this.#sentinel.style.minWidth = '1px'
+    this.#sentinel.style.minHeight = '1px'
 
     this.#observer = new Observer(
       entries => {
