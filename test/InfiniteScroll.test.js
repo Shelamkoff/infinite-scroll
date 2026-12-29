@@ -910,3 +910,29 @@ test('late disconnect failure cannot mask the initial observation error', t => {
   assert.equal(logger.mock.calls[0].arguments[1], cleanup)
   assert.equal(container.children.length, 0)
 })
+
+test('a failed sentinel move discards a resume requested by the failing host hook', async t => {
+  let loads = 0
+  const { controller, observer, container, sentinel } = setup(() => { loads++ })
+  t.after(() => controller.destroy())
+  const errors = []
+  t.mock.method(console, 'error', (message, error) => errors.push(error))
+  const failure = new Error('insertion failed')
+  const append = container.appendChild
+  container.appendChild = () => {
+    controller.setLoading(true)
+    controller.setLoading(false)
+    throw failure
+  }
+  observer.intersect()
+  sentinel.remove()
+  await flush()
+  assert.deepEqual(errors, [failure])
+
+  container.appendChild = append
+  observer.observe = () => observer.intersect()
+  controller.setLoading(false)
+  await flush()
+  assert.equal(container.lastChild, sentinel)
+  assert.equal(loads, 2, 'one explicit retry should load just one more page')
+})

@@ -262,7 +262,9 @@ export class InfiniteScroll {
         if (this.#destroyed && sentinel.parentNode) sentinel.remove()
       }
     } catch (error) {
-      // Permit setLoading(false) to retry a failed DOM move.
+      // A retry after this failed move must not inherit a resume requested
+      // by the host while the append was still in progress.
+      this.#resumePending = false
       this.#paused = true
       throw error
     }
