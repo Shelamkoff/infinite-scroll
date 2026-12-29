@@ -1,6 +1,13 @@
 // Leave room for browsers that store pixel margins as signed 32-bit integers.
 const MAX_ROOT_MARGIN = 2 ** 30
 
+// Older observer polyfills parse decimal CSS lengths but reject exponents.
+function bottomMargin(threshold) {
+  const [digits, exponent] = String(Math.min(threshold, MAX_ROOT_MARGIN)).split('e-')
+  if (exponent === undefined) return `${digits}px`
+  return `0.${'0'.repeat(Number(exponent) - 1)}${digits.replace('.', '')}px`
+}
+
 // Adoption changes ownerDocument without changing the original prototype.
 // An HTMLElement-specific native accessor recognizes nodes across realms.
 function hasHTMLElementBrand(value, view) {
@@ -130,7 +137,7 @@ export class InfiniteScroll {
           })
         }
       },
-      { rootMargin: `0px 0px ${Math.min(threshold, MAX_ROOT_MARGIN)}px 0px` },
+      { rootMargin: `0px 0px ${bottomMargin(threshold)} 0px` },
     )
     try {
       container.appendChild(this.#sentinel)

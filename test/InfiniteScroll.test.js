@@ -936,3 +936,15 @@ test('a failed sentinel move discards a resume requested by the failing host hoo
   assert.equal(container.lastChild, sentinel)
   assert.equal(loads, 2, 'one explicit retry should load just one more page')
 })
+
+test('subpixel thresholds use decimal CSS lengths accepted by observer polyfills', () => {
+  for (const threshold of [1e-7, 2.75e-9, Number.MIN_VALUE, 0.125]) {
+    const { observer, controller } = setup(() => {}, { threshold })
+    try {
+      // intersection-observer 0.12.2 accepts decimal px values, without exponents.
+      const margin = observer.options.rootMargin.split(' ')[2]
+      assert.match(margin, /^\d+(?:\.\d+)?px$/)
+      assert.equal(Number.parseFloat(margin), threshold)
+    } finally { controller.destroy() }
+  }
+})
