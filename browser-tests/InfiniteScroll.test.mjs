@@ -616,6 +616,102 @@ for (const name of names) {
       })
     })
 
+
+    for (const inFrame of [false, true]) for (const mode of ['flow', 'absolute']) {
+      test(`authored sentinel minima and one-pixel floor survive reflow (${inFrame ? 'iframe' : 'main'}, ${mode})`, async () => {
+        await check(async page => {
+          const rows = await page.evaluate(async ({ inFrame, mode }) => {
+            const frame = inFrame ? document.createElement('iframe') : null
+            if (frame) {
+              frame.style.cssText = 'width:300px;height:220px;border:0'
+              document.body.append(frame)
+              await nextFrames()
+            }
+            const doc = frame?.contentDocument ?? document
+            const results = []
+            const waitFor = async predicate => {
+              for (let attempt = 0; attempt < 30; attempt++) {
+                if (predicate()) return true
+                await nextFrames()
+              }
+              return false
+            }
+            try {
+              for (const [kind, declarations] of [
+                ['fixed-min', 'min-width:8px;min-height:7px'],
+                ['percentage-min', 'min-width:10%;min-height:10%'],
+                ['calculated-min', 'min-width:calc(10% - 5px);min-height:calc(10% - 5px)'],
+                ['subpixel-min', 'min-width:.25px;min-height:.75px'],
+                ['zero-min', 'min-width:0;min-height:0'],
+                ['invalid-negative-min', 'min-width:-4px;min-height:-3px'],
+                ['auto-min', 'min-width:auto;min-height:auto'],
+                ['larger-box', 'width:8px;height:7px'],
+              ]) {
+                const style = doc.head.appendChild(doc.createElement('style'))
+                style.textContent = '.authored-sentinel {width:0;height:0;' + declarations + '}'
+                const feed = doc.body.appendChild(doc.createElement('section'))
+                feed.style.cssText = 'box-sizing:content-box;position:relative;width:120px;height:100px;overflow:auto'
+                addItem(feed, 420.7)
+                let calls = 0
+                const controller = new InfiniteScroll(feed, () => { calls++; return false }, {
+                  threshold: 0, sentinel: 'authored-sentinel',
+                })
+                const sentinel = feed.lastChild
+                const size = () => {
+                  const box = sentinel.getBoundingClientRect()
+                  return [box.width, box.height]
+                }
+                try {
+                  if (mode === 'absolute') controller.updateSentinelPosition(420.7)
+                  const initial = size()
+                  await nextFrames()
+                  const before = calls
+                  feed.scrollTop = feed.scrollHeight
+                  const reached = await waitFor(() => calls === 1)
+                  // Resize the same containing block, not the sentinel or its
+                  // authored stylesheet. Percentage minima must follow it.
+                  feed.style.width = '220px'; feed.style.height = '160px'
+                  const expanded = size()
+                  feed.style.width = '5px'; feed.style.height = '5px'
+                  const contracted = size()
+                  feed.style.width = '120px'; feed.style.height = '100px'
+                  feed.scrollTop = feed.scrollHeight
+                  await nextFrames()
+                  const paused = calls
+                  controller.setLoading(false)
+                  const retried = await waitFor(() => calls === 2)
+                  results.push({ kind, initial, expanded, contracted, before, reached, paused, retried,
+                    owner: sentinel.ownerDocument === doc, last: feed.lastChild === sentinel })
+                } finally {
+                  controller.destroy()
+                  if (feed.children.length !== 1) throw Error('Sentinel was not removed')
+                  feed.remove(); style.remove()
+                }
+              }
+              return results
+            } finally { frame?.remove() }
+          }, { inFrame, mode })
+          const dimensions = {
+            'fixed-min': [[8, 7], [8, 7], [8, 7]],
+            'percentage-min': [[12, 10], [22, 16], [1, 1]],
+            'calculated-min': [[7, 5], [17, 11], [1, 1]],
+            'subpixel-min': [[1, 1], [1, 1], [1, 1]],
+            'zero-min': [[1, 1], [1, 1], [1, 1]],
+            'invalid-negative-min': [[1, 1], [1, 1], [1, 1]],
+            'auto-min': [[1, 1], [1, 1], [1, 1]],
+            'larger-box': [[8, 7], [8, 7], [8, 7]],
+          }
+          for (const row of rows) {
+            assert.deepEqual(row, {
+              kind: row.kind, initial: dimensions[row.kind][0], expanded: dimensions[row.kind][1],
+              contracted: dimensions[row.kind][2], before: 0, reached: true, paused: 1, retried: true,
+              owner: true, last: true,
+            }, row.kind)
+          }
+        })
+      })
+    }
+
     test('loads at the visible boundary of a nested scroll container', async () => {
       await check(async page => {
         await page.evaluate(() => {

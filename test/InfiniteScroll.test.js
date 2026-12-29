@@ -1209,3 +1209,52 @@ test('post-load drain failure is paused before the logger requests an explicit r
   assert.deepEqual(errors, [failure])
   assert.equal(loads, 2)
 })
+
+test('captures initial sentinel minima in its owner realm after append and before observing', () => {
+  const calls = []
+  const container = new FakeElement()
+  const ownerDocument = {
+    createElement() {
+      const element = new FakeElement()
+      element.ownerDocument = ownerDocument
+      return element
+    },
+    defaultView: {
+      HTMLElement: FakeElement,
+      IntersectionObserver: FakeIntersectionObserver,
+      getComputedStyle(element) {
+        calls.push(['style', this === ownerDocument.defaultView, element === container.lastChild,
+          FakeIntersectionObserver.instances.at(-1).observed.length])
+        return { minWidth: '8px', minHeight: '10%' }
+      },
+      CSS: { supports: (property, value) => property === 'min-height' && value === 'max(1px, 10%)' },
+    },
+  }
+  container.ownerDocument = ownerDocument
+  const controller = new InfiniteScroll(container, () => false)
+  const sentinel = container.lastChild
+  try {
+    assert.deepEqual(calls, [['style', true, true, 0]])
+    assert.equal(sentinel.style.minWidth, undefined, 'preserve a larger authored pixel minimum')
+    assert.equal(sentinel.style.minHeight, 'max(1px, 10%)', 'retain relative minimum and one-pixel floor')
+    assert.deepEqual(FakeIntersectionObserver.instances.at(-1).observed, [sentinel])
+  } finally { controller.destroy() }
+  assert.equal(container.lastChild, null)
+})
+
+test('an unavailable computed-style read still uses the default sentinel floor', () => {
+  const container = new FakeElement()
+  container.ownerDocument = {
+    ...document, defaultView: {
+      HTMLElement: FakeElement, IntersectionObserver: FakeIntersectionObserver,
+      getComputedStyle() { throw new Error('Style is unavailable') },
+    },
+  }
+  const controller = new InfiniteScroll(container, () => false)
+  const sentinel = container.lastChild
+  try {
+    assert.equal(sentinel.style.minWidth, '1px')
+    assert.equal(sentinel.style.minHeight, '1px')
+    assert.deepEqual(FakeIntersectionObserver.instances.at(-1).observed, [sentinel])
+  } finally { controller.destroy() }
+})

@@ -77,8 +77,13 @@ nested scroll container.
 
 The empty sentinel has a minimum width and height of one CSS pixel so it
 remains intersectable at the bottom of fractional-height layouts. This can
-extend the scrollable range by one pixel in a simple vertical feed; larger
-custom sentinel styles are not overridden.
+extend the scrollable range by one pixel in a simple vertical feed. Larger
+custom width and height styles are preserved. With a container attached at
+construction, larger authored pixel minima are left in place, and supported
+relative minimum expressions retain their relationship to the containing
+block with a one-pixel floor. The controller reads the initial minima once;
+it does not re-read styles after later stylesheet changes or when a previously
+detached container is attached.
 
 ### `setLoading(value)`
 

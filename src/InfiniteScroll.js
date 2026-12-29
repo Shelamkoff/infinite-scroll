@@ -22,6 +22,28 @@ function hasHTMLElementBrand(value, view) {
   }
 }
 
+// Resolve authored minima only after the sentinel is attached to its initial
+// containing block. Keep larger resolved pixel declarations untouched; for
+// relative lengths preserve their expression while enforcing the 1px floor.
+function applySentinelMinimum(sentinel, view) {
+  let minWidth, minHeight
+  try {
+    const computed = view.getComputedStyle?.(sentinel)
+    minWidth = computed?.minWidth
+    minHeight = computed?.minHeight
+  } catch {
+    // A detached document or a partial DOM polyfill may not provide CSSOM.
+  }
+  for (const [property, cssProperty, minimum] of [
+    ['minWidth', 'min-width', minWidth],
+    ['minHeight', 'min-height', minHeight],
+  ]) {
+    if (minimum?.endsWith('px') && Number.parseFloat(minimum) >= 1) continue
+    const relative = minimum && !minimum.endsWith('px') ? `max(1px, ${minimum})` : null
+    sentinel.style[property] = relative && view.CSS?.supports?.(cssProperty, relative) ? relative : '1px'
+  }
+}
+
 /** @param {string} message @param {unknown} error */
 function reportError(message, error) {
   try {
@@ -123,12 +145,6 @@ export class InfiniteScroll {
     this.#sentinel = ownerDocument.createElement('div')
     this.#sentinel.className = sentinel.trim()
     this.#sentinel.setAttribute('aria-hidden', 'true')
-    // A zero-area marker can sit just beyond the rounded maximum scroll
-    // offset of a fractional-height feed. An absolute marker needs extent
-    // in both dimensions to contribute to the scrollable overflow.
-    this.#sentinel.style.minWidth = '1px'
-    this.#sentinel.style.minHeight = '1px'
-
     this.#observer = new Observer(
       entries => {
         if (this.#refreshing) return
@@ -142,6 +158,9 @@ export class InfiniteScroll {
     )
     try {
       container.appendChild(this.#sentinel)
+      // A zero-area marker can sit beyond the rounded maximum scroll
+      // offset of a fractional-height feed. Preserve larger authored minima.
+      applySentinelMinimum(this.#sentinel, view)
       this.#observe(this.#observer)
     } catch (error) {
       try {
