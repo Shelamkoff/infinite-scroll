@@ -88,6 +88,26 @@ for (const name of names) {
       }
     }
 
+    test('a very large finite threshold still loads an item below the viewport', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          const feed = document.createElement('section')
+          document.body.appendChild(feed)
+          addItem(feed, 1400)
+          globalThis.loads = 0
+          globalThis.controller = new InfiniteScroll(feed, () => {
+            loads += 1
+            return false
+          }, { threshold: 1e21 })
+        })
+        try {
+          await page.waitForFunction(() => loads === 1)
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
+
     test('scrolling loads successive pages, keeps the sentinel last and stops at the end', async () => {
       await check(async page => {
         await page.evaluate(() => {

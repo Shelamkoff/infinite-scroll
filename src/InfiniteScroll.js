@@ -1,3 +1,6 @@
+// Leave room for browsers that store pixel margins as signed 32-bit integers.
+const MAX_ROOT_MARGIN = 2 ** 30
+
 // Adoption changes ownerDocument without changing the original prototype.
 // An HTMLElement-specific native accessor recognizes nodes across realms.
 function hasHTMLElementBrand(value, view) {
@@ -127,7 +130,7 @@ export class InfiniteScroll {
           })
         }
       },
-      { rootMargin: `0px 0px ${threshold}px 0px` },
+      { rootMargin: `0px 0px ${Math.min(threshold, MAX_ROOT_MARGIN)}px 0px` },
     )
     try {
       container.appendChild(this.#sentinel)
