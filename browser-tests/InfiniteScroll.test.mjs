@@ -232,6 +232,52 @@ for (const name of names) {
       })
     })
 
+    test('a real exit during a load is retained when appended content moves the sentinel', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          globalThis.feed = document.createElement('section')
+          document.body.appendChild(feed)
+          addItem(feed, 1400)
+          globalThis.loads = 0
+          globalThis.release = undefined
+          globalThis.controller = new InfiniteScroll(feed, async () => {
+            loads += 1
+            if (loads === 1) {
+              await new Promise(resolve => { globalThis.release = resolve })
+              addItem(feed, 900)
+            }
+            return loads < 2
+          }, { threshold: 100 })
+          globalThis.sentinel = feed.lastElementChild
+          watchSentinel(feed)
+        })
+        try {
+          await page.waitForFunction(() => intersections.at(-1) === false)
+          await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+          await page.waitForFunction(() => loads === 1 && intersections.at(-1) === true)
+          await page.evaluate(() => scrollTo(0, 0))
+          await page.waitForFunction(() => intersections.at(-1) === false)
+          await page.evaluate(() => nextFrames())
+          await page.evaluate(async () => {
+            release()
+            // The async callback and controller settle in microtasks before
+            // the next observation; scroll only after sentinel restoration.
+            await Promise.resolve()
+            await Promise.resolve()
+            if (feed.children.length !== 3 || feed.lastChild !== sentinel) {
+              throw new Error('Expected the settled layout before scrolling')
+            }
+            scrollTo(0, document.body.scrollHeight)
+          })
+          await page.waitForFunction(() => loads === 2)
+          await page.evaluate(() => nextFrames())
+          assert.equal(await page.evaluate(() => loads), 2)
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
+
     test('an explicit pause and resume during a pending load is honored after it settles', async () => {
       await check(async page => {
         await page.evaluate(() => {

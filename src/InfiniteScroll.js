@@ -320,6 +320,12 @@ export class InfiniteScroll {
     this.#refreshing = true
     try {
       const observer = this.#observer
+      if (!restartEpisode) {
+        // Preserve the last real visibility before moving the sentinel.
+        // Queued exits during loading re-arm the next post-load entry.
+        this.#recordIntersection(observer.takeRecords?.() ?? [])
+        if (this.#destroyed) return
+      }
       observer.unobserve(this.#sentinel)
       if (this.#destroyed) return
       // Unobserving does not remove entries queued before the pause.
@@ -332,7 +338,7 @@ export class InfiniteScroll {
       // settled layout. Only an explicit resume re-arms a visible sentinel.
       observer.takeRecords?.()
       if (this.#destroyed || this.#paused) return
-      this.#intersecting = !restartEpisode
+      if (restartEpisode) this.#intersecting = false
       this.#refreshing = false
       this.#observe(observer)
     } catch (error) {

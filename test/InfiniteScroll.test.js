@@ -1000,6 +1000,47 @@ test('reattaching a still-visible sentinel does not restart loading until a new 
 })
 
 
+for (const append of [false, true]) {
+  for (const pendingVisibility of ['inside', 'delivered exit', 'queued exit', 'exit and entry', 'queued exit and entry']) {
+    test(`a fresh entry after pending visibility '${pendingVisibility}' ${append ? 'with' : 'without'} sentinel restoration`, async t => {
+      let finish
+      let loads = 0
+      const { container, controller, observer, sentinel } = setup(() => {
+        if (++loads === 1) return new Promise(resolve => { finish = resolve })
+      })
+      t.after(() => controller.destroy())
+
+      observer.intersect(true)
+      if (pendingVisibility === 'delivered exit') observer.intersect(false)
+      if (pendingVisibility === 'queued exit') observer.queueIntersection(false)
+      if (pendingVisibility === 'exit and entry') {
+        observer.intersect(false)
+        observer.intersect(true)
+      }
+      if (pendingVisibility === 'queued exit and entry') {
+        observer.queueIntersection(false)
+        observer.queueIntersection(true)
+      }
+      if (append) container.appendChild(new FakeElement())
+      finish()
+      await flush()
+      assert.equal(loads, 1, 'no new load before the first post-settlement record')
+      assert.equal(container.lastChild, sentinel)
+      assert.equal(observer.observed.length, append ? 2 : 1)
+      observer.deliver()
+      assert.equal(loads, 1, 'a pending record must not start another load')
+
+      observer.intersect(true)
+      await flush()
+      const hadExited = pendingVisibility === 'delivered exit' || pendingVisibility === 'queued exit'
+      assert.equal(loads, hadExited ? 2 : 1, 'only a new observed episode may load')
+      observer.intersect(true)
+      await flush()
+      assert.equal(loads, hadExited ? 2 : 1)
+    })
+  }
+}
+
 test('an exit queued during a pending load re-arms a later real intersection', async t => {
   let finish
   let loads = 0
