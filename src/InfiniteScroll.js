@@ -251,6 +251,11 @@ export class InfiniteScroll {
                 // while the previous callback was running.
                 this.#recordIntersection(this.#observer.takeRecords?.() ?? [])
               } catch (error) {
+                // A failed drain leaves visibility from the old load unknown.
+                // Discard any resume requested by the failing host hook and
+                // require an explicit retry, as for a failed refresh.
+                this.#resumePending = false
+                this.#paused = true
                 reportError('InfiniteScroll observer update failed', error)
               }
             }

@@ -1096,3 +1096,116 @@ test('an exit queued during a pending load re-arms a later real intersection', a
   await flush()
   assert.equal(loads, 2)
 })
+
+for (const append of [false, true]) {
+  for (const reenter of [false, true]) {
+    for (const fail of [false, true]) {
+      test(`post-load drain ${fail ? 'failure' : 'success'} (${append ? 'moved' : 'unchanged'} sentinel, reentry=${reenter}) isolates independent feeds`, async t => {
+        let finishA, finishB
+        let loadsA = 0, loadsB = 0
+        const a = setup(() => {
+          if (++loadsA === 1) return new Promise(resolve => { finishA = resolve })
+        })
+        const secondContainer = new FakeElement()
+        const secondController = new InfiniteScroll(secondContainer, () => {
+          if (++loadsB === 1) return new Promise(resolve => { finishB = resolve })
+        })
+        const secondObserver = FakeIntersectionObserver.instances[1]
+        const secondSentinel = secondContainer.lastChild
+        t.after(() => { a.controller.destroy(); secondController.destroy() })
+        const failure = new Error('one failed host record drain')
+        const errors = []
+        t.mock.method(console, 'error', (message, error) => errors.push(error))
+
+        a.observer.intersect()
+        secondObserver.intersect()
+        for (const observer of [a.observer, secondObserver]) {
+          observer.queueIntersection(false)
+          observer.queueIntersection(true)
+        }
+        if (append) a.container.appendChild(new FakeElement())
+
+        // A supported observer polyfill can fail once while discarding
+        // records produced by the still-running callback.
+        if (fail) {
+          const takeRecords = a.observer.takeRecords
+          a.observer.takeRecords = function () {
+            this.takeRecords = takeRecords
+            if (reenter) {
+              a.controller.setLoading(true)
+              a.controller.setLoading(false)
+            }
+            throw failure
+          }
+        }
+        const observe = a.observer.observe.bind(a.observer)
+        if (reenter) a.observer.observe = node => { observe(node); a.observer.intersect() }
+
+        finishA()
+        finishB()
+        await flush()
+        assert.deepEqual(errors, fail ? [failure] : [])
+        assert.deepEqual([loadsA, loadsB], [1, 1], 'no resume requested by the failing drain may start a load')
+
+        // These observations belong to the previous in-flight loads,
+        // even if the failed drain could not consume them.
+        a.observer.deliver()
+        secondObserver.deliver()
+        await flush()
+        assert.deepEqual([loadsA, loadsB], [1, 1], 'late delivery cannot load a stale second page')
+
+        a.observer.observe = node => { observe(node); a.observer.intersect() }
+        a.controller.setLoading(false)
+        await flush()
+        if (!fail) {
+          assert.deepEqual([loadsA, loadsB], [1, 1], 'an already active feed needs a genuine new episode')
+          a.observer.intersect(false)
+          a.observer.intersect(true)
+          await flush()
+        }
+        assert.deepEqual([loadsA, loadsB], [2, 1], 'exactly one retry or new episode for the affected feed')
+        assert.equal(a.container.lastChild, a.sentinel)
+        assert.equal(secondContainer.lastChild, secondSentinel)
+        assert.equal(a.sentinel.style.minHeight, '1px')
+        assert.equal(a.sentinel.style.minWidth, '1px')
+
+        secondObserver.intersect(false)
+        secondObserver.intersect(true)
+        await flush()
+        assert.deepEqual([loadsA, loadsB], [2, 2], 'the independent feed remains usable')
+        assert.deepEqual(errors, fail ? [failure] : [])
+      })
+    }
+  }
+}
+
+test('post-load drain failure is paused before the logger requests an explicit retry', async t => {
+  let finish
+  let loads = 0
+  const { controller, observer } = setup(() => {
+    if (++loads === 1) return new Promise(resolve => { finish = resolve })
+  })
+  t.after(() => controller.destroy())
+  const failure = new Error('one failed host record drain')
+  const errors = []
+  t.mock.method(console, 'error', (message, error) => {
+    errors.push(error)
+    // An explicit retry requested after the failure was reported is not
+    // the invalid pending resume from inside the failing observer hook.
+    controller.setLoading(false)
+  })
+
+  observer.intersect()
+  const takeRecords = observer.takeRecords
+  observer.takeRecords = function () {
+    this.takeRecords = takeRecords
+    throw failure
+  }
+  const observe = observer.observe.bind(observer)
+  observer.observe = node => { observe(node); observer.intersect() }
+  finish()
+  await flush()
+
+  assert.deepEqual(errors, [failure])
+  assert.equal(loads, 2)
+})
