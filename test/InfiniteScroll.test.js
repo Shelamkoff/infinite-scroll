@@ -951,6 +951,42 @@ test('a failed sentinel move discards a resume requested by the failing host hoo
   assert.equal(loads, 2, 'one explicit retry should load just one more page')
 })
 
+for (const stage of ['takeRecords', 'unobserve', 'observe']) {
+  test(`a failed post-load observer refresh discards a resume requested during ${stage}`, async t => {
+    let finish
+    let loads = 0
+    const { controller, observer, container, sentinel } = setup(() => {
+      if (++loads === 1) return new Promise(resolve => { finish = resolve })
+    })
+    t.after(() => controller.destroy())
+    const failure = new Error('observer refresh failed')
+    const errors = []
+    t.mock.method(console, 'error', (message, error) => errors.push(error))
+
+    observer.intersect()
+    container.appendChild(new FakeElement())
+    const original = observer[stage]
+    observer[stage] = () => {
+      controller.setLoading(true)
+      controller.setLoading(false)
+      throw failure
+    }
+    finish()
+    await flush()
+    assert.equal(loads, 1)
+    assert.deepEqual(errors, [failure])
+
+    observer[stage] = original
+    const observe = observer.observe.bind(observer)
+    observer.observe = node => { observe(node); observer.intersect() }
+    // A single, explicit retry must not inherit the failed refresh's resume.
+    controller.setLoading(false)
+    await flush()
+    assert.equal(container.lastChild, sentinel)
+    assert.equal(loads, 2)
+  })
+}
+
 test('subpixel thresholds use decimal CSS lengths accepted by observer polyfills', () => {
   for (const threshold of [1e-7, 2.75e-9, Number.MIN_VALUE, 0.125]) {
     const { observer, controller } = setup(() => {}, { threshold })

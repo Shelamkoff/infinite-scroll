@@ -342,7 +342,9 @@ export class InfiniteScroll {
       this.#refreshing = false
       this.#observe(observer)
     } catch (error) {
-      // A polyfill can throw after unobserving. Keep the resume retryable.
+      // A failed refresh cancels any resume requested during that attempt.
+      // Keep the observer paused so a later explicit resume can retry it.
+      this.#resumePending = false
       this.#paused = true
       throw error
     } finally {
