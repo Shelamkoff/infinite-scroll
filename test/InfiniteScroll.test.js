@@ -264,6 +264,10 @@ test('routes callback failures to onError and remains usable', async () => {
 
   observer.intersect()
   await flush()
+  assert.deepEqual(errors, [expected], 'A duplicate visible record cannot retry a failure')
+  observer.intersect(false)
+  observer.intersect()
+  await flush()
   assert.deepEqual(errors, [expected, expected])
 })
 
@@ -281,6 +285,7 @@ test('reports a rejected load without onError and allows another load', async t 
   assert.deepEqual(logged.mock.calls.map(call => call.arguments), [
     ['InfiniteScroll callback failed', expected],
   ])
+  observer.intersect(false)
   observer.intersect()
   await flush()
   assert.equal(attempts, 2)
@@ -406,6 +411,7 @@ for (const asynchronous of [false, true]) {
     await flush()
     assert.equal(logged.mock.callCount(), 1)
     assert.equal(logged.mock.calls[0].arguments[1], handlerError)
+    observer.intersect(false)
     observer.intersect()
     await flush()
     assert.equal(calls, 2)
@@ -424,6 +430,7 @@ test('does not let a pending error notification block later loads', async () => 
 
   observer.intersect()
   await flush()
+  observer.intersect(false)
   observer.intersect()
   await flush()
   assert.equal(calls, 2)
@@ -588,6 +595,7 @@ test('a failing console reporter does not turn a rejected onError into an unhand
     await flush()
     assert.equal(logger.mock.callCount(), 1)
     assert.equal(logger.mock.calls[0].arguments[1], handlerError)
+    observer.intersect(false)
     observer.intersect()
     await flush()
     assert.equal(calls, 2)
@@ -711,6 +719,7 @@ test('a rejected asynchronous console report does not escape or block later load
 
   observer.intersect()
   await flush()
+  observer.intersect(false)
   observer.intersect()
   await flush()
 
@@ -817,6 +826,7 @@ test('a synchronous observer cannot start a second page during sentinel restorat
     await flush()
     assert.equal(loads, 1)
     assert.equal(container.lastChild, sentinel)
+    observer.intersect(false)
     observer.intersect()
     await flush()
     assert.equal(loads, 2)
@@ -859,7 +869,10 @@ test('late delivery of an intersection queued while restoring the sentinel canno
   const append = container.appendChild.bind(container)
   container.appendChild = node => {
     const child = append(node)
-    if (node === sentinel) observer.queueIntersection(true)
+    if (node === sentinel) {
+      observer.queueIntersection(false)
+      observer.queueIntersection(true)
+    }
     return child
   }
 
@@ -867,6 +880,7 @@ test('late delivery of an intersection queued while restoring the sentinel canno
   await flush()
   observer.deliver()
   assert.equal(loads, 1)
+  observer.intersect(false)
   observer.intersect()
   await flush()
   assert.equal(loads, 2)
@@ -947,4 +961,59 @@ test('subpixel thresholds use decimal CSS lengths accepted by observer polyfills
       assert.equal(Number.parseFloat(margin), threshold)
     } finally { controller.destroy() }
   }
+})
+
+test('reattaching a still-visible sentinel does not restart loading until a new visibility episode', async t => {
+  let loads = 0
+  const { container, controller, observer, sentinel } = setup(() => {
+    loads++
+    container.appendChild(new FakeElement())
+  })
+  t.after(() => controller.destroy())
+  const entry = (time, isIntersecting) => ({ time, isIntersecting })
+
+  observer.callback([entry(10, true)])
+  await flush()
+  assert.equal(loads, 1)
+  assert.equal(container.lastChild, sentinel)
+  // Native implementations can emit fresh true records on reinsertion even
+  // though the sentinel never left the visible viewport.
+  observer.callback([entry(20, true)])
+  observer.callback([entry(30, true)])
+  await flush()
+  assert.equal(loads, 1)
+
+  // A real exit and reentry (even in a timestamp-reordered batch) must load.
+  observer.callback([entry(50, true), entry(40, false)])
+  await flush()
+  assert.equal(loads, 2)
+  observer.callback([entry(60, true)])
+  await flush()
+  assert.equal(loads, 2)
+
+  // Resume explicitly requests a new observation, even if still visible.
+  controller.setLoading(true)
+  controller.setLoading(false)
+  observer.callback([entry(70, true)])
+  await flush()
+  assert.equal(loads, 3)
+})
+
+
+test('an exit queued during a pending load re-arms a later real intersection', async t => {
+  let finish
+  let loads = 0
+  const { controller, observer } = setup(() => {
+    if (++loads === 1) return new Promise(resolve => { finish = resolve })
+  })
+  t.after(() => controller.destroy())
+  observer.intersect()
+  observer.queueIntersection(false)
+  finish()
+  await flush()
+  observer.deliver()
+  assert.equal(loads, 1)
+  observer.intersect()
+  await flush()
+  assert.equal(loads, 2)
 })

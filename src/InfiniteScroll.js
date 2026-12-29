@@ -59,6 +59,8 @@ export class InfiniteScroll {
 
   #refreshing = false
 
+  #intersecting = false
+
   /** @type {boolean} */
   #destroyed = false
 
@@ -125,13 +127,7 @@ export class InfiniteScroll {
     this.#observer = new Observer(
       entries => {
         if (this.#refreshing) return
-        // Prefer observation time. For ties or untimed polyfill records,
-        // keep the last entry in delivery order.
-        let latest = entries[0]
-        for (let i = 1; i < entries.length; i++) {
-          if (!(entries[i].time < latest.time)) latest = entries[i]
-        }
-        if (latest?.isIntersecting) {
+        if (this.#recordIntersection(entries)) {
           void this.#trigger().catch(error => {
             reportError('InfiniteScroll observer update failed', error)
           })
@@ -238,15 +234,21 @@ export class InfiniteScroll {
       // sentinel moves. Keep this load active until the move is complete.
       try {
         if (!this.#destroyed && (!this.#resumePending || this.#paused)) {
-          this.#restoreSentinel()
-        }
-        // Drain last so records queued by the move itself cannot arrive
-        // after the load guard has been released.
-        if (!this.#destroyed && !this.#paused && !this.#resumePending) {
-          try {
-            this.#observer.takeRecords?.()
-          } catch (error) {
-            reportError('InfiniteScroll observer update failed', error)
+          if (!this.#paused && this.#container.lastChild !== this.#sentinel) {
+            // Reparenting can make an observer report a synthetic exit and
+            // entry. Observe the settled layout without starting a new episode.
+            this.#refreshObserver(false)
+          } else {
+            this.#restoreSentinel()
+            if (!this.#destroyed && !this.#paused && !this.#resumePending) {
+              try {
+                // Record visibility, but do not load from entries queued
+                // while the previous callback was running.
+                this.#recordIntersection(this.#observer.takeRecords?.() ?? [])
+              } catch (error) {
+                reportError('InfiniteScroll observer update failed', error)
+              }
+            }
           }
         }
       } finally {
@@ -258,6 +260,23 @@ export class InfiniteScroll {
         this.#refreshObserver()
       }
     }
+  }
+
+  /** @param {IntersectionObserverEntry[]} entries */
+  #recordIntersection(entries) {
+    if (entries.length === 0) return false
+    // Prefer observation time. For ties or untimed polyfill records,
+    // keep the last entry in delivery order. A batch that ends inside after
+    // an exit is a new episode, even if the previous delivery ended inside.
+    let latest = entries[0]
+    let exited = !latest.isIntersecting
+    for (let i = 1; i < entries.length; i++) {
+      if (!(entries[i].time < latest.time)) latest = entries[i]
+      if (!entries[i].isIntersecting) exited = true
+    }
+    const entered = latest.isIntersecting && (!this.#intersecting || exited)
+    this.#intersecting = latest.isIntersecting
+    return entered
   }
 
   #restoreSentinel() {
@@ -296,7 +315,7 @@ export class InfiniteScroll {
     }
   }
 
-  #refreshObserver() {
+  #refreshObserver(restartEpisode = true) {
     if (this.#refreshing) return
     this.#refreshing = true
     try {
@@ -309,6 +328,11 @@ export class InfiniteScroll {
       // A render while paused may have replaced all the container children.
       this.#restoreSentinel()
       if (this.#destroyed || this.#paused) return
+      // Discard any records from the detached sentinel before observing the
+      // settled layout. Only an explicit resume re-arms a visible sentinel.
+      observer.takeRecords?.()
+      if (this.#destroyed || this.#paused) return
+      this.#intersecting = !restartEpisode
       this.#refreshing = false
       this.#observe(observer)
     } catch (error) {
