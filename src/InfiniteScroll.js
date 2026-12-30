@@ -142,7 +142,8 @@ export class InfiniteScroll {
     this.#callback = callback
     this.#onError = onError
     this.#container = container
-    this.#sentinel = ownerDocument.createElement('div')
+    // XML documents can host HTML feeds, but createElement() there has no HTML namespace.
+    this.#sentinel = ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'div')
     this.#sentinel.className = sentinel.trim()
     this.#sentinel.setAttribute('aria-hidden', 'true')
     this.#observer = new Observer(

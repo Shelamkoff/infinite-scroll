@@ -89,7 +89,7 @@ class FakeIntersectionObserver {
 }
 
 globalThis.HTMLElement = FakeElement
-globalThis.document = { createElement: () => new FakeElement() }
+globalThis.document = { createElementNS: () => new FakeElement() }
 globalThis.IntersectionObserver = FakeIntersectionObserver
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -524,7 +524,7 @@ test('uses the container document and browser realm', () => {
   class OtherObserver extends FakeIntersectionObserver {}
   const otherDocument = {
     defaultView: { HTMLElement: OtherElement, IntersectionObserver: OtherObserver },
-    createElement: () => new OtherElement(),
+    createElementNS: () => new OtherElement(),
   }
   const container = new OtherElement()
   const controller = new InfiniteScroll(container, () => {})
@@ -539,13 +539,13 @@ test('uses the container document and browser realm', () => {
 test('supports a global observer polyfill when the container window has none', () => {
   const ownerDocument = {
     defaultView: { HTMLElement: FakeElement },
-    createElement() {
+    createElementNS() {
       const element = new FakeElement()
       element.ownerDocument = ownerDocument
       return element
     },
   }
-  const container = ownerDocument.createElement('section')
+  const container = ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'section')
   const controller = new InfiniteScroll(container, () => {})
 
   assert.equal(container.lastChild.ownerDocument, ownerDocument)
@@ -559,7 +559,7 @@ test('accepts a container created globally and adopted into another document', (
   class OwnerObserver extends FakeIntersectionObserver {}
   const ownerDocument = {
     defaultView: { HTMLElement: OwnerElement, IntersectionObserver: OwnerObserver },
-    createElement() {
+    createElementNS() {
       const element = new OwnerElement()
       element.ownerDocument = ownerDocument
       return element
@@ -1214,7 +1214,7 @@ test('captures initial sentinel minima in its owner realm after append and befor
   const calls = []
   const container = new FakeElement()
   const ownerDocument = {
-    createElement() {
+    createElementNS() {
       const element = new FakeElement()
       element.ownerDocument = ownerDocument
       return element

@@ -400,6 +400,37 @@ for (const name of names) {
       })
     })
 
+    test('an HTML feed in an SVG document can load, position and remove its sentinel', async () => {
+      await check(async page => {
+        await page.route('**/feed.svg', route => route.fulfill({
+          contentType: 'image/svg+xml',
+          body: `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150">
+            <foreignObject width="300" height="150">
+              <section xmlns="http://www.w3.org/1999/xhtml" id="feed" style="position:relative"/>
+            </foreignObject>
+          </svg>`,
+        }))
+        await page.evaluate(async () => {
+          const frame = document.createElement('iframe')
+          const loaded = new Promise(resolve => { frame.onload = resolve })
+          frame.src = '/feed.svg'
+          document.body.appendChild(frame)
+          await loaded
+          globalThis.feed = frame.contentDocument.getElementById('feed')
+          globalThis.loads = 0
+          globalThis.controller = new InfiniteScroll(feed, () => { loads += 1; return false }, { threshold: 0 })
+          controller.updateSentinelPosition(10)
+        })
+        await page.waitForFunction(() => loads === 1)
+        assert.deepEqual(await page.evaluate(() => {
+          const marker = feed.lastElementChild
+          const position = marker.getBoundingClientRect().top - feed.getBoundingClientRect().top
+          controller.destroy()
+          return [position, feed.childElementCount]
+        }), [10, 0])
+      })
+    })
+
     test('accepts an HTMLElement adopted into a same-origin iframe and observes its current viewport', async () => {
       await check(async page => {
         await page.evaluate(async () => {
