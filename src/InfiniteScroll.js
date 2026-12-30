@@ -86,19 +86,19 @@ export class InfiniteScroll {
   /** @type {boolean} */
   #destroyed = false
 
-  /** @type {(() => boolean | void | Promise<boolean | void>) | null} */
+  /** @type {((this: InfiniteScroll) => boolean | void | Promise<boolean | void>) | null} */
   #callback
 
-  /** @type {((error: unknown) => void) | undefined} */
+  /** @type {((this: InfiniteScroll, error: unknown) => void) | undefined} */
   #onError
 
   /**
    * @param {HTMLElement} container
-   * @param {() => boolean | void | Promise<boolean | void>} callback
+   * @param {(this: InfiniteScroll) => boolean | void | Promise<boolean | void>} callback
    * @param {{
    *   threshold?: number,
    *   sentinel?: string,
-   *   onError?: (error: unknown) => void
+   *   onError?: (this: InfiniteScroll, error: unknown) => void
    * }} [options]
    */
   constructor(container, callback, options = {}) {

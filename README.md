@@ -44,6 +44,10 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 })
 ```
 
+The controller calls a regular load function and a regular `onError` function with
+the `InfiniteScroll` instance as `this`. Bind an application method if it uses
+its own receiver; arrow functions keep their lexical `this`.
+
 The callback may be synchronous or return a promise. While it is running,
 additional intersections are ignored. One callback is made per observer
 intersection, so a sentinel that remains visible does not create a request
@@ -65,7 +69,7 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 | --- | --- | --- | --- |
 | `threshold` | `number` | `200` | Preload distance below the viewport in pixels |
 | `sentinel` | `string` | `infinite-scroll-sentinel` | CSS class assigned to the generated sentinel |
-| `onError` | `(error: unknown) => void` | logs to console | Receives callback failures |
+| `onError` | `(this: InfiniteScroll, error: unknown) => void` | logs to console | Receives callback failures |
 
 `IntersectionObserver` must be available in the container's window or through a
 global polyfill. Containers from same-origin iframes are supported: the sentinel

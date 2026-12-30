@@ -55,6 +55,10 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 })
 ```
 
+Обычные функции загрузки и `onError` получают экземпляр `InfiniteScroll`
+в качестве `this`. Метод другого объекта, которому нужен собственный `this`,
+передавайте с `bind`. Стрелочные функции сохраняют лексический `this`.
+
 ## API
 
 ### `new InfiniteScroll(container, callback, options?)`
@@ -63,7 +67,7 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 | --- | --- | --- | --- |
 | `threshold` | `number` | `200` | Отступ предварительной загрузки в пикселях |
 | `sentinel` | `string` | `infinite-scroll-sentinel` | CSS-класс созданного sentinel |
-| `onError` | `(error: unknown) => void` | вывод в console | Получает ошибки callback |
+| `onError` | `(this: InfiniteScroll, error: unknown) => void` | вывод в console | Получает ошибки callback |
 
 `IntersectionObserver` должен быть доступен в окне контейнера либо через
 глобальный polyfill. Поддерживаются контейнеры из iframe того же источника:

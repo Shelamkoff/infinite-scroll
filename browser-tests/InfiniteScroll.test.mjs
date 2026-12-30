@@ -88,6 +88,29 @@ for (const name of names) {
       }
     }
 
+    test('regular load and error callbacks receive the controller, not the options object', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          const feed = document.createElement('section')
+          document.body.appendChild(feed)
+          const marker = new Error('test load failure')
+          let loadReceiver
+          globalThis.controller = new InfiniteScroll(feed, function () {
+            loadReceiver = this
+            throw marker
+          }, { onError(error) {
+            globalThis.receivers = [loadReceiver === controller, this === controller, error === marker]
+          } })
+        })
+        try {
+          await page.waitForFunction(() => Array.isArray(globalThis.receivers))
+          assert.deepEqual(await page.evaluate(() => receivers), [true, true, true])
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
+
     test('a very large finite threshold still loads an item below the viewport', async () => {
       await check(async page => {
         await page.evaluate(() => {
