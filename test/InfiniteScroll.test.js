@@ -575,6 +575,54 @@ test('accepts a container created globally and adopted into another document', (
   assert.equal(container.children.length, 0)
 })
 
+for (const producer of ['onError', 'default logger', 'onError failure logger']) {
+  test(`a fulfilled ${producer} result is ignored without re-inspecting its value`, async t => {
+    const loadError = new Error('ordinary load failed')
+    const handlerError = new Error('error callback failed')
+    const notifications = []
+    const reports = []
+    let loads = 0
+    let reads = 0
+    const result = Promise.resolve({
+      get then() {
+        if (++reads !== 1) throw new Error('ignored error notification value was re-inspected')
+        return undefined
+      },
+    })
+    t.mock.method(console, 'error', (...args) => {
+      reports.push(args)
+      if (producer !== 'onError') return result
+    })
+    const options = producer === 'default logger' ? {} : {
+      onError(error) {
+        notifications.push([this, error])
+        if (producer === 'onError failure logger') return Promise.reject(handlerError)
+        return result
+      },
+    }
+    const { controller, observer } = setup(function () {
+      assert.equal(this, controller)
+      if (++loads === 1) throw loadError
+      return false
+    }, options)
+    try {
+      observer.intersect()
+      await flush()
+      assert.equal(reads, 1)
+      assert.deepEqual(notifications, producer === 'default logger' ? [] : [[controller, loadError]])
+      assert.deepEqual(reports, producer === 'default logger'
+        ? [['InfiniteScroll callback failed', loadError]]
+        : producer === 'onError failure logger' ? [['InfiniteScroll onError failed', handlerError]] : [])
+      observer.intersect(false)
+      observer.intersect()
+      await flush()
+      assert.equal(loads, 2)
+    } finally {
+      controller.destroy()
+    }
+  })
+}
+
 test('a failing console reporter does not turn a rejected onError into an unhandled rejection', async t => {
   const loadError = new Error('load failed')
   const handlerError = new Error('error callback failed')

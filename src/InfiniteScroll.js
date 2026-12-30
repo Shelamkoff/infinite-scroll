@@ -48,7 +48,7 @@ function applySentinelMinimum(sentinel, view) {
 function reportError(message, error) {
   try {
     const result = console.error(message, error)
-    if (result !== undefined) void Promise.resolve(result).catch(() => {})
+    if (result !== undefined) void Promise.resolve(result).then(() => {}, () => {})
   } catch {
     // A host logger must not reject the observer task.
   }
@@ -242,7 +242,8 @@ export class InfiniteScroll {
     } catch (error) {
       if (onError) {
         try {
-          Promise.resolve(Reflect.apply(onError, this, [error])).catch(handlerError => {
+          // Discard fulfillment; these callbacks only report failures.
+          void Promise.resolve(Reflect.apply(onError, this, [error])).then(() => {}, handlerError => {
             reportError('InfiniteScroll onError failed', handlerError)
           })
         } catch (handlerError) {
