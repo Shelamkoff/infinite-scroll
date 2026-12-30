@@ -14,6 +14,7 @@ let url
 before(async () => {
   const routes = new Map(await Promise.all([
     ['/browser-tests/fixture.html', 'text/html'],
+    ['/demo.html', 'text/html'],
     ['/browser-tests/fixture.js', 'text/javascript'],
     ['/src/index.js', 'text/javascript'],
     ['/src/InfiniteScroll.js', 'text/javascript'],
@@ -87,6 +88,33 @@ for (const name of names) {
         await page.close()
       }
     }
+
+    test('demo keeps its paused status when a pending batch finishes', async () => {
+      const page = await browser.newPage({ viewport: { width: 900, height: 600 } })
+      try {
+        await page.goto(new URL('/demo.html', url).href)
+        await page.waitForFunction(() => document.body.dataset.status === 'pass')
+        await page.evaluate(() => {
+          const status = document.querySelector('#status')
+          // Pause as soon as the real observer starts loading, before its timer settles.
+          const watcher = new MutationObserver(() => {
+            if (status.textContent !== 'Loading next batch…') return
+            watcher.disconnect()
+            document.querySelector('#toggle').click()
+          })
+          watcher.observe(status, { childList: true })
+          window.scrollTo(0, document.documentElement.scrollHeight)
+        })
+        await page.waitForFunction(() => document.querySelectorAll('#feed article').length === 20)
+        assert.equal(await page.locator('#toggle').textContent(), 'Resume')
+        assert.equal(await page.locator('#status').textContent(), 'Loading paused')
+        await page.locator('#toggle').click()
+        assert.equal(await page.locator('#toggle').textContent(), 'Pause')
+        assert.equal(await page.locator('#status').textContent(), '20 items loaded')
+      } finally {
+        await page.close()
+      }
+    })
 
     test('regular load and error callbacks receive the controller, not the options object', async () => {
       await check(async page => {
