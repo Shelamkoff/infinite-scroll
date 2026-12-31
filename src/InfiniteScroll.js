@@ -44,11 +44,22 @@ function applySentinelMinimum(sentinel, view) {
   }
 }
 
+// Observe native promises directly, including foreign promises and ones
+// with an overridden then. Only custom thenables need assimilation.
+function observeNotification(result, onFailure) {
+  if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return
+  try {
+    Reflect.apply(Promise.prototype.then, result, [() => {}, onFailure])
+  } catch {
+    Promise.resolve(result).then(() => {}, onFailure)
+  }
+}
+
 /** @param {string} message @param {unknown} error */
 function reportError(message, error) {
   try {
     const result = console.error(message, error)
-    if (result !== undefined) void Promise.resolve(result).then(() => {}, () => {})
+    observeNotification(result, () => {})
   } catch {
     // A host logger must not reject the observer task.
   }
@@ -243,7 +254,7 @@ export class InfiniteScroll {
       if (onError) {
         try {
           // Discard fulfillment; these callbacks only report failures.
-          void Promise.resolve(Reflect.apply(onError, this, [error])).then(() => {}, handlerError => {
+          observeNotification(Reflect.apply(onError, this, [error]), handlerError => {
             reportError('InfiniteScroll onError failed', handlerError)
           })
         } catch (handlerError) {

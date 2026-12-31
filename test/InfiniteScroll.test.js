@@ -317,6 +317,10 @@ test('validates constructor arguments and environment support', () => {
   assert.throws(() => setup(() => {}, { sentinel: ' ' }), TypeError)
   assert.throws(() => setup(() => {}, { onError: true }), TypeError)
 
+  const orphan = new FakeElement()
+  orphan.ownerDocument = null
+  assert.throws(() => new InfiniteScroll(orphan, () => {}), /browser document/)
+
   const Observer = globalThis.IntersectionObserver
   delete globalThis.IntersectionObserver
   assert.throws(
@@ -1305,4 +1309,40 @@ test('an unavailable computed-style read still uses the default sentinel floor',
     assert.equal(sentinel.style.minHeight, '1px')
     assert.deepEqual(FakeIntersectionObserver.instances.at(-1).observed, [sentinel])
   } finally { controller.destroy() }
+})
+
+test('reports the original onError rejection even if its native promise shadows then', async t => {
+  const reported = []
+  t.mock.method(console, 'error', (...args) => reported.push(args))
+  const failure = new Error('notification failed')
+  const { observer, controller } = setup(() => { throw new Error('load failed') }, {
+    onError: () => Object.assign(Promise.reject(failure), { then: undefined }),
+  })
+
+  t.after(() => controller.destroy())
+  observer.intersect()
+  await flush()
+  assert.deepEqual(reported, [['InfiniteScroll onError failed', failure]])
+})
+
+test('a custom error notification can report a nested rejection without blocking a retry', async t => {
+  const reported = []
+  const failure = new Error('delivery failed')
+  t.mock.method(console, 'error', (...args) => reported.push(args))
+  let loads = 0
+  const { observer, controller } = setup(() => {
+    if (++loads === 1) throw new Error('load failed')
+    return false
+  }, {
+    onError: () => ({ then(resolve) { resolve(Promise.reject(failure)) } }),
+  })
+  t.after(() => controller.destroy())
+
+  observer.intersect()
+  await flush()
+  observer.intersect(false)
+  observer.intersect()
+  await flush()
+  assert.deepEqual(reported, [['InfiniteScroll onError failed', failure]])
+  assert.equal(loads, 2)
 })
