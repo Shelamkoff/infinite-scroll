@@ -364,6 +364,36 @@ for (const stop of ['pause', 'end', 'destroy']) {
   })
 }
 
+for (const deferred of [false, true]) {
+  test(`a failed ${deferred ? 'deferred' : 'immediate'} resume allows a later retry`, async t => {
+    const failure = new Error('observe failed once')
+    const log = t.mock.method(console, 'error', () => {})
+    let loads = 0
+    const { observer, controller, sentinel } = setup(() => { loads++ })
+    t.after(() => controller.destroy())
+    const observe = observer.observe.bind(observer)
+    observer.observe = () => {
+      observer.observe = observe
+      throw failure
+    }
+    if (deferred) observer.intersect()
+    controller.setLoading(true)
+    if (deferred) {
+      controller.setLoading(false)
+      await flush()
+      assert.equal(log.mock.callCount(), 1)
+      assert.equal(log.mock.calls[0].arguments[1], failure)
+    } else {
+      assert.throws(() => controller.setLoading(false), error => error === failure)
+    }
+    controller.setLoading(false)
+    assert.deepEqual(observer.observed, [sentinel, sentinel])
+    observer.intersect()
+    await flush()
+    assert.equal(loads, deferred ? 2 : 1)
+  })
+}
+
 test('honors an explicit retry requested by onError', async () => {
   let calls = 0
   const { controller, observer, sentinel } = setup(() => {
@@ -566,11 +596,13 @@ test('accepts a container created globally and adopted into another document', (
   assert.equal(container.children.length, 0)
 })
 
-test('a failing console reporter does not turn a rejected onError into an unhandled rejection', async t => {
+for (const mode of ['throw', 'reject']) test('failing console reporter keeps loading after ' + mode, async t => {
   const loadError = new Error('load failed')
   const handlerError = new Error('error callback failed')
   const logger = t.mock.method(console, 'error', () => {
-    throw new Error('error logger failed')
+    const failure = new Error('error logger failed')
+    if (mode === 'reject') return Promise.reject(failure)
+    throw failure
   })
   let calls = 0
   const { controller, observer } = setup(() => {

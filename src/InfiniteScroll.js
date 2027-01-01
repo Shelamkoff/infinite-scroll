@@ -15,7 +15,7 @@ function hasHTMLElementBrand(value, view) {
 /** @param {string} message @param {unknown} error */
 function reportError(message, error) {
   try {
-    console.error(message, error)
+    Promise.resolve(console.error(message, error)).catch(() => {})
   } catch {
     // A host logger must not reject the observer task.
   }
@@ -112,7 +112,8 @@ export class InfiniteScroll {
     this.#observer = new Observer(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) {
-          void this.#trigger()
+          // Observer delivery has no caller to receive a deferred DOM failure.
+          this.#trigger().catch(error => reportError('InfiniteScroll update failed', error))
         }
       },
       { rootMargin: `0px 0px ${threshold}px 0px` },
@@ -222,10 +223,19 @@ export class InfiniteScroll {
   }
 
   #refreshObserver() {
-    this.#observer.unobserve(this.#sentinel)
-    // Unobserving does not remove entries queued before the pause.
-    this.#observer.takeRecords?.()
-    this.#observer.observe(this.#sentinel)
+    const observer = this.#observer
+    try {
+      observer.unobserve(this.#sentinel)
+      // Unobserving does not remove entries queued before the pause.
+      if (this.#destroyed) return
+      observer.takeRecords?.()
+      if (!this.#destroyed) observer.observe(this.#sentinel)
+    } catch (error) {
+      // A detached observer cannot deliver another intersection. Let the
+      // caller retry setLoading(false) without toggling the flag first.
+      this.#paused = true
+      throw error
+    }
   }
 
   #assertActive() {
