@@ -4,13 +4,13 @@ export interface InfiniteScrollOptions {
   /** CSS class for the sentinel element. Default: 'infinite-scroll-sentinel'. */
   sentinel?: string
   /** Receives callback errors. Errors are logged when this handler is omitted. */
-  onError?: (error: unknown) => void
+  onError?: (this: InfiniteScroll, error: unknown) => void
 }
 
 export class InfiniteScroll {
   constructor(
     container: HTMLElement,
-    callback: () => boolean | void | Promise<boolean | void>,
+    callback: (this: InfiniteScroll) => boolean | void | Promise<boolean | void>,
     options?: InfiniteScrollOptions,
   )
   updateSentinelPosition(top: number): void

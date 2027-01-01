@@ -14,6 +14,7 @@ let url
 before(async () => {
   const routes = new Map(await Promise.all([
     ['/browser-tests/fixture.html', 'text/html'],
+    ['/demo.html', 'text/html'],
     ['/browser-tests/fixture.js', 'text/javascript'],
     ['/src/index.js', 'text/javascript'],
     ['/src/InfiniteScroll.js', 'text/javascript'],
@@ -87,6 +88,76 @@ for (const name of names) {
         await page.close()
       }
     }
+
+    test('demo keeps its paused status when a pending batch finishes', async () => {
+      const page = await browser.newPage({ viewport: { width: 900, height: 600 } })
+      try {
+        await page.goto(new URL('/demo.html', url).href)
+        await page.waitForFunction(() => document.body.dataset.status === 'pass')
+        await page.evaluate(() => {
+          const status = document.querySelector('#status')
+          // Pause as soon as the real observer starts loading, before its timer settles.
+          const watcher = new MutationObserver(() => {
+            if (status.textContent !== 'Loading next batch…') return
+            watcher.disconnect()
+            document.querySelector('#toggle').click()
+          })
+          watcher.observe(status, { childList: true })
+          window.scrollTo(0, document.documentElement.scrollHeight)
+        })
+        await page.waitForFunction(() => document.querySelectorAll('#feed article').length === 20)
+        assert.equal(await page.locator('#toggle').textContent(), 'Resume')
+        assert.equal(await page.locator('#status').textContent(), 'Loading paused')
+        await page.locator('#toggle').click()
+        assert.equal(await page.locator('#toggle').textContent(), 'Pause')
+        assert.equal(await page.locator('#status').textContent(), '20 items loaded')
+      } finally {
+        await page.close()
+      }
+    })
+
+    test('regular load and error callbacks receive the controller, not the options object', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          const feed = document.createElement('section')
+          document.body.appendChild(feed)
+          const marker = new Error('test load failure')
+          let loadReceiver
+          globalThis.controller = new InfiniteScroll(feed, function () {
+            loadReceiver = this
+            throw marker
+          }, { onError(error) {
+            globalThis.receivers = [loadReceiver === controller, this === controller, error === marker]
+          } })
+        })
+        try {
+          await page.waitForFunction(() => Array.isArray(globalThis.receivers))
+          assert.deepEqual(await page.evaluate(() => receivers), [true, true, true])
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
+
+    test('a very large finite threshold still loads an item below the viewport', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          const feed = document.createElement('section')
+          document.body.appendChild(feed)
+          addItem(feed, 1400)
+          globalThis.loads = 0
+          globalThis.controller = new InfiniteScroll(feed, () => {
+            loads += 1
+            return false
+          }, { threshold: 1e21 })
+        })
+        try {
+          await page.waitForFunction(() => loads === 1)
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
 
     test('scrolling loads successive pages, keeps the sentinel last and stops at the end', async () => {
       await check(async page => {
@@ -212,6 +283,52 @@ for (const name of names) {
       })
     })
 
+    test('a real exit during a load is retained when appended content moves the sentinel', async () => {
+      await check(async page => {
+        await page.evaluate(() => {
+          globalThis.feed = document.createElement('section')
+          document.body.appendChild(feed)
+          addItem(feed, 1400)
+          globalThis.loads = 0
+          globalThis.release = undefined
+          globalThis.controller = new InfiniteScroll(feed, async () => {
+            loads += 1
+            if (loads === 1) {
+              await new Promise(resolve => { globalThis.release = resolve })
+              addItem(feed, 900)
+            }
+            return loads < 2
+          }, { threshold: 100 })
+          globalThis.sentinel = feed.lastElementChild
+          watchSentinel(feed)
+        })
+        try {
+          await page.waitForFunction(() => intersections.at(-1) === false)
+          await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+          await page.waitForFunction(() => loads === 1 && intersections.at(-1) === true)
+          await page.evaluate(() => scrollTo(0, 0))
+          await page.waitForFunction(() => intersections.at(-1) === false)
+          await page.evaluate(() => nextFrames())
+          await page.evaluate(async () => {
+            release()
+            // The async callback and controller settle in microtasks before
+            // the next observation; scroll only after sentinel restoration.
+            await Promise.resolve()
+            await Promise.resolve()
+            if (feed.children.length !== 3 || feed.lastChild !== sentinel) {
+              throw new Error('Expected the settled layout before scrolling')
+            }
+            scrollTo(0, document.body.scrollHeight)
+          })
+          await page.waitForFunction(() => loads === 2)
+          await page.evaluate(() => nextFrames())
+          assert.equal(await page.evaluate(() => loads), 2)
+        } finally {
+          await page.evaluate(() => controller.destroy())
+        }
+      })
+    })
+
     test('an explicit pause and resume during a pending load is honored after it settles', async () => {
       await check(async page => {
         await page.evaluate(() => {
@@ -308,6 +425,37 @@ for (const name of names) {
         await page.evaluate(() => frameWindow.scrollTo(0, frameWindow.document.body.scrollHeight))
         await page.waitForFunction(() => loads === 1)
         await page.evaluate(() => controller.destroy())
+      })
+    })
+
+    test('an HTML feed in an SVG document can load, position and remove its sentinel', async () => {
+      await check(async page => {
+        await page.route('**/feed.svg', route => route.fulfill({
+          contentType: 'image/svg+xml',
+          body: `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150">
+            <foreignObject width="300" height="150">
+              <section xmlns="http://www.w3.org/1999/xhtml" id="feed" style="position:relative"/>
+            </foreignObject>
+          </svg>`,
+        }))
+        await page.evaluate(async () => {
+          const frame = document.createElement('iframe')
+          const loaded = new Promise(resolve => { frame.onload = resolve })
+          frame.src = '/feed.svg'
+          document.body.appendChild(frame)
+          await loaded
+          globalThis.feed = frame.contentDocument.getElementById('feed')
+          globalThis.loads = 0
+          globalThis.controller = new InfiniteScroll(feed, () => { loads += 1; return false }, { threshold: 0 })
+          controller.updateSentinelPosition(10)
+        })
+        await page.waitForFunction(() => loads === 1)
+        assert.deepEqual(await page.evaluate(() => {
+          const marker = feed.lastElementChild
+          const position = marker.getBoundingClientRect().top - feed.getBoundingClientRect().top
+          controller.destroy()
+          return [position, feed.childElementCount]
+        }), [10, 0])
       })
     })
 
@@ -431,6 +579,220 @@ for (const name of names) {
         await page.evaluate(() => controller.destroy())
       })
     })
+
+    for (const mode of ['normal', 'absolute']) {
+      test(`fractional ${mode} sentinel remains reachable at the true scroll bottom`, async () => {
+        await check(async page => {
+          const receipts = await page.evaluate(async mode => {
+            const reports = []
+            const settle = async () => { await nextFrames(); await nextFrames() }
+            for (const inFrame of [false, true]) for (const direction of ['ltr', 'rtl']) {
+              for (const height of [640.25, 640, 640.484375, 640.5, 640.75, 641.25]) {
+                const frame = inFrame ? document.createElement('iframe') : null
+                if (frame) { frame.style.cssText = 'width:600px;height:400px;border:0'; document.body.append(frame) }
+                const doc = frame?.contentDocument ?? document
+                const scroller = doc.createElement('div'), feed = doc.createElement('section')
+                scroller.style.cssText = 'width:320px;height:120px;overflow:auto;overflow-anchor:none'
+                feed.style.position = 'relative'
+                feed.dir = direction
+                scroller.append(feed)
+                doc.body.append(scroller)
+                const item = addItem(feed, height)
+                if (mode === 'absolute') {
+                  feed.style.height = `${height}px`
+                  item.style.position = 'absolute'
+                }
+                const original = item.getBoundingClientRect()
+                const previousExtent = scroller.scrollHeight
+                let calls = 0, visible = null
+                const threshold = direction === 'rtl' ? 200 : 0
+                const controller = new InfiniteScroll(feed, () => { calls++; return calls < 2 }, { threshold })
+                if (mode === 'absolute') controller.updateSentinelPosition(height)
+                const sentinel = feed.lastElementChild
+                const observer = new doc.defaultView.IntersectionObserver(entries => {
+                  visible = entries.at(-1).isIntersecting
+                }, { rootMargin: `0px 0px ${threshold}px 0px` })
+                observer.observe(sentinel)
+                try {
+                  await settle()
+                  const retained = item.getBoundingClientRect()
+                  const contentUnchanged = original.top === retained.top && original.left === retained.left
+                    && original.width === retained.width && original.height === retained.height
+                  const extentAdded = scroller.scrollHeight - previousExtent
+                  const start = calls
+                  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 4
+                  await settle()
+                  const beforeBottom = calls
+                  scroller.scrollTop = scroller.scrollHeight
+                  await settle()
+                  const box = sentinel.getBoundingClientRect(), feedBox = feed.getBoundingClientRect()
+                  const boundary = scroller.getBoundingClientRect().top + scroller.clientHeight
+                  const atBottom = calls
+                  const intersected = visible
+                  await settle()
+                  const afterStable = calls
+                  if (calls === 1) {
+                    controller.setLoading(true)
+                    controller.setLoading(false)
+                    await settle()
+                  }
+                  reports.push({ inFrame, direction, mode, height, start, beforeBottom, atBottom,
+                    afterStable, afterResume: calls, intersected, extentAdded, contentUnchanged,
+                    top: box.top - feedBox.top, gapToBoundary: box.top - boundary,
+                    width: box.width, heightActual: box.height,
+                    noHorizontalOverflow: scroller.scrollWidth === scroller.clientWidth,
+                    position: sentinel.style.top })
+                } finally {
+                  controller.destroy()
+                  observer.disconnect()
+                  scroller.remove()
+                  frame?.remove()
+                }
+              }
+            }
+            return reports
+          }, mode)
+          assert.equal(receipts.length, 24)
+          for (const result of receipts) {
+            assert.equal(result.start, 0, JSON.stringify(result))
+            assert.equal(result.beforeBottom, 0, JSON.stringify(result))
+            assert.equal(result.intersected, true, JSON.stringify(result))
+            assert.equal(result.atBottom, 1, JSON.stringify(result))
+            assert.equal(result.afterStable, 1, JSON.stringify(result))
+            assert.equal(result.afterResume, 2, JSON.stringify(result))
+            assert.ok(result.width >= 1 && result.heightActual >= 1, JSON.stringify(result))
+            assert.ok(result.extentAdded >= 0 && result.extentAdded <= 1, JSON.stringify(result))
+            assert.ok(result.contentUnchanged && result.noHorizontalOverflow, JSON.stringify(result))
+            assert.ok(Math.abs(result.top - result.height) < .02, JSON.stringify(result))
+            if (mode === 'absolute') assert.ok(Math.abs(parseFloat(result.position) - result.height) < .001, JSON.stringify(result))
+          }
+        })
+      })
+    }
+
+    test('the default sentinel extent does not override a larger custom CSS box', async () => {
+      await check(async page => {
+        const result = await page.evaluate(async () => {
+          const style = document.createElement('style')
+          style.textContent = '.custom-sentinel { width: 8px; height: 7px; }'
+          document.head.append(style)
+          const scroller = document.createElement('div'), feed = document.createElement('section')
+          scroller.style.cssText = 'width:320px;height:120px;overflow:auto'
+          scroller.append(feed)
+          document.body.append(scroller)
+          feed.style.cssText = 'position:relative;height:640.25px;direction:rtl'
+          let calls = 0
+          const controller = new InfiniteScroll(feed, () => { calls++; return false }, { threshold: 0, sentinel: 'custom-sentinel' })
+          controller.updateSentinelPosition(640.25)
+          try {
+            await nextFrames()
+            scroller.scrollTop = scroller.scrollHeight
+            await nextFrames()
+            await nextFrames()
+            const sentinel = feed.lastElementChild, box = sentinel.getBoundingClientRect()
+            return { width: box.width, height: box.height, calls, top: sentinel.style.top,
+              noHorizontalOverflow: scroller.scrollWidth === scroller.clientWidth }
+          } finally { controller.destroy(); scroller.remove(); style.remove() }
+        })
+        assert.deepEqual(result, { width: 8, height: 7, calls: 1, top: '640.25px', noHorizontalOverflow: true })
+      })
+    })
+
+
+    for (const inFrame of [false, true]) for (const mode of ['flow', 'absolute']) {
+      test(`authored sentinel minima and one-pixel floor survive reflow (${inFrame ? 'iframe' : 'main'}, ${mode})`, async () => {
+        await check(async page => {
+          const rows = await page.evaluate(async ({ inFrame, mode }) => {
+            const frame = inFrame ? document.createElement('iframe') : null
+            if (frame) {
+              frame.style.cssText = 'width:300px;height:220px;border:0'
+              document.body.append(frame)
+              await nextFrames()
+            }
+            const doc = frame?.contentDocument ?? document
+            const results = []
+            const waitFor = async predicate => {
+              for (let attempt = 0; attempt < 30; attempt++) {
+                if (predicate()) return true
+                await nextFrames()
+              }
+              return false
+            }
+            try {
+              for (const [kind, declarations] of [
+                ['fixed-min', 'min-width:8px;min-height:7px'],
+                ['percentage-min', 'min-width:10%;min-height:10%'],
+                ['calculated-min', 'min-width:calc(10% - 5px);min-height:calc(10% - 5px)'],
+                ['subpixel-min', 'min-width:.25px;min-height:.75px'],
+                ['zero-min', 'min-width:0;min-height:0'],
+                ['invalid-negative-min', 'min-width:-4px;min-height:-3px'],
+                ['auto-min', 'min-width:auto;min-height:auto'],
+                ['larger-box', 'width:8px;height:7px'],
+              ]) {
+                const style = doc.head.appendChild(doc.createElement('style'))
+                style.textContent = '.authored-sentinel {width:0;height:0;' + declarations + '}'
+                const feed = doc.body.appendChild(doc.createElement('section'))
+                feed.style.cssText = 'box-sizing:content-box;position:relative;width:120px;height:100px;overflow:auto'
+                addItem(feed, 420.7)
+                let calls = 0
+                const controller = new InfiniteScroll(feed, () => { calls++; return false }, {
+                  threshold: 0, sentinel: 'authored-sentinel',
+                })
+                const sentinel = feed.lastChild
+                const size = () => {
+                  const box = sentinel.getBoundingClientRect()
+                  return [box.width, box.height]
+                }
+                try {
+                  if (mode === 'absolute') controller.updateSentinelPosition(420.7)
+                  const initial = size()
+                  await nextFrames()
+                  const before = calls
+                  feed.scrollTop = feed.scrollHeight
+                  const reached = await waitFor(() => calls === 1)
+                  // Resize the same containing block, not the sentinel or its
+                  // authored stylesheet. Percentage minima must follow it.
+                  feed.style.width = '220px'; feed.style.height = '160px'
+                  const expanded = size()
+                  feed.style.width = '5px'; feed.style.height = '5px'
+                  const contracted = size()
+                  feed.style.width = '120px'; feed.style.height = '100px'
+                  feed.scrollTop = feed.scrollHeight
+                  await nextFrames()
+                  const paused = calls
+                  controller.setLoading(false)
+                  const retried = await waitFor(() => calls === 2)
+                  results.push({ kind, initial, expanded, contracted, before, reached, paused, retried,
+                    owner: sentinel.ownerDocument === doc, last: feed.lastChild === sentinel })
+                } finally {
+                  controller.destroy()
+                  if (feed.children.length !== 1) throw Error('Sentinel was not removed')
+                  feed.remove(); style.remove()
+                }
+              }
+              return results
+            } finally { frame?.remove() }
+          }, { inFrame, mode })
+          const dimensions = {
+            'fixed-min': [[8, 7], [8, 7], [8, 7]],
+            'percentage-min': [[12, 10], [22, 16], [1, 1]],
+            'calculated-min': [[7, 5], [17, 11], [1, 1]],
+            'subpixel-min': [[1, 1], [1, 1], [1, 1]],
+            'zero-min': [[1, 1], [1, 1], [1, 1]],
+            'invalid-negative-min': [[1, 1], [1, 1], [1, 1]],
+            'auto-min': [[1, 1], [1, 1], [1, 1]],
+            'larger-box': [[8, 7], [8, 7], [8, 7]],
+          }
+          for (const row of rows) {
+            assert.deepEqual(row, {
+              kind: row.kind, initial: dimensions[row.kind][0], expanded: dimensions[row.kind][1],
+              contracted: dimensions[row.kind][2], before: 0, reached: true, paused: 1, retried: true,
+              owner: true, last: true,
+            }, row.kind)
+          }
+        })
+      })
+    }
 
     test('loads at the visible boundary of a nested scroll container', async () => {
       await check(async page => {

@@ -41,3 +41,21 @@ new InfiniteScroll(container, () => {}, { onError: true })
 scroll.setLoading('false')
 // @ts-expect-error Sentinel coordinates are numeric.
 scroll.updateSentinelPosition('100px')
+
+// Both callbacks are called with the controller as their receiver.
+new InfiniteScroll(container, function () {
+  this.updateSentinelPosition(32)
+  return false
+}, { onError() { this.setLoading(true) } })
+
+const feedView = {
+  state: { pages: 0 },
+  load(this: { state: { pages: number } }) { this.state.pages++ },
+  report(this: { state: { pages: number } }, _error: unknown) { this.state.pages = 0 },
+}
+// @ts-expect-error The controller cannot supply a required application receiver.
+new InfiniteScroll(container, feedView.load)
+// @ts-expect-error Error callbacks receive the controller, not an application object.
+new InfiniteScroll(container, () => {}, { onError: feedView.report })
+new InfiniteScroll(container, feedView.load.bind(feedView), { onError: feedView.report.bind(feedView) })
+new InfiniteScroll(container, function (this: void) {}, { onError(this: void) {} })

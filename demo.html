@@ -97,6 +97,10 @@
     let count = 0
     let paused = false
 
+    function showFeedStatus() {
+      status.textContent = paused ? 'Loading paused' : `${count} items loaded`
+    }
+
     function appendBatch(size = 8) {
       const fragment = document.createDocumentFragment()
       const batchSize = Math.min(size, MAX_ITEMS - count)
@@ -114,7 +118,7 @@
         fragment.appendChild(article)
       }
       feed.appendChild(fragment)
-      status.textContent = `${count} items loaded`
+      showFeedStatus()
     }
 
     appendBatch(12)
@@ -141,7 +145,7 @@
       paused = !paused
       infiniteScroll.setLoading(paused)
       toggle.textContent = paused ? 'Resume' : 'Pause'
-      status.textContent = paused ? 'Loading paused' : `${count} items loaded`
+      showFeedStatus()
     })
 
     document.body.dataset.status = 'pass'

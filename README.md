@@ -44,6 +44,10 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 })
 ```
 
+The controller calls a regular load function and a regular `onError` function with
+the `InfiniteScroll` instance as `this`. Bind an application method if it uses
+its own receiver; arrow functions keep their lexical `this`.
+
 The callback may be synchronous or return a promise. While it is running,
 additional intersections are ignored. One callback is made per observer
 intersection, so a sentinel that remains visible does not create a request
@@ -65,7 +69,7 @@ const infiniteScroll = new InfiniteScroll(feed, async () => {
 | --- | --- | --- | --- |
 | `threshold` | `number` | `200` | Preload distance below the viewport in pixels |
 | `sentinel` | `string` | `infinite-scroll-sentinel` | CSS class assigned to the generated sentinel |
-| `onError` | `(error: unknown) => void` | logs to console | Receives callback failures |
+| `onError` | `(this: InfiniteScroll, error: unknown) => void` | logs to console | Receives callback failures |
 
 `IntersectionObserver` must be available in the container's window or through a
 global polyfill. Containers from same-origin iframes are supported: the sentinel
@@ -74,6 +78,16 @@ uses the container's document, and the observer uses its window when available.
 The observer uses the viewport as its root. An ancestor with `overflow` still
 clips intersections, so `threshold` does not add a preload margin inside a
 nested scroll container.
+
+The empty sentinel has a minimum width and height of one CSS pixel so it
+remains intersectable at the bottom of fractional-height layouts. This can
+extend the scrollable range by one pixel in a simple vertical feed. Larger
+custom width and height styles are preserved. With a container attached at
+construction, larger authored pixel minima are left in place, and supported
+relative minimum expressions retain their relationship to the containing
+block with a one-pixel floor. The controller reads the initial minima once;
+it does not re-read styles after later stylesheet changes or when a previously
+detached container is attached.
 
 ### `setLoading(value)`
 
